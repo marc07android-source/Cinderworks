@@ -111,3 +111,9 @@ Simplifications: Concrete is Sand + Water (no cement or limestone item exists), 
 
 ### Big structures
 Coal Power Plant 6x6, Reactor Core 6x6 (and its Melted Core), Modular Turbine 6x4, Heat Exchanger 4x4, Control Room 4x3, Centrifuge 3x4, Gas Filter 3x3. A full nuclear loop (core, 2 exchangers, 4 turbines, piping) takes roughly 25x25 tiles, so plan your plot.
+
+### Recipe book, zones and pins
+- **Used in:** an item page lists every recipe that uses it as a full card (machine, time, power, inputs, outputs). Select a card's "> Product" link to jump to that product's page; Circle goes back.
+- **Copy Zone / Paste Zone** (build menu, PIPES tab): X marks one corner, move, X marks the other. It captures every machine, pipe and wire fully inside. Then X pastes at the cursor, as often as you want; R turns it a quarter turn. Anything blocked, locked, or unaffordable is skipped and reported. The copy lives until you quit (it is not saved).
+- **Pins:** in the Recipe Book, move onto a recipe card (X, then Up/Down) and press SELECT to pin it (up to 6). Pinned recipes stay on screen while you play. START > Pinned Recipes hides or shows them. Pins are saved.
+- In the book, START now closes it and SELECT pins.
