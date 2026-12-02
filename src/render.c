@@ -742,6 +742,12 @@ void draw_icon(int tool,float x,float y,float size,float t){
     disc(x+size*0.2f,y+size*0.75f,size*0.14f,RGB(255,240,200),RGB(200,150,80),8);
     disc(x+size*0.8f,y+size*0.25f,size*0.14f,RGB(255,240,200),RGB(200,150,80),8);
     line(x+size*0.2f,y+size*0.75f,x+size*0.5f,y+size*0.68f,1.6f,RGB(120,210,255)); line(x+size*0.5f,y+size*0.68f,x+size*0.8f,y+size*0.25f,1.6f,RGB(120,210,255));
+  } else if(tool==T_COPY||tool==T_PASTE){
+    float l=size*0.3f, o=size*0.1f; uint32_t c=tool==T_COPY?RGB(130,214,255):RGB(126,240,180);
+    rect(x+o,y+o,l,2,c); rect(x+o,y+o,2,l,c); rect(x+size-o-l,y+o,l,2,c); rect(x+size-o-2,y+o,2,l,c);
+    rect(x+o,y+size-o-2,l,2,c); rect(x+o,y+size-o-l,2,l,c); rect(x+size-o-l,y+size-o-2,l,2,c); rect(x+size-o-2,y+size-o-l,2,l,c);
+    if(tool==T_COPY){ rect(x+size*0.38f,y+size*0.38f,size*0.24f,size*0.24f,RGBA(130,214,255,150)); }
+    else { rect(x+size*0.3f,y+size*0.3f,size*0.4f,size*0.4f,RGB(196,164,96)); rect(x+size*0.38f,y+size*0.22f,size*0.24f,size*0.12f,RGB(120,100,60)); rect(x+size*0.36f,y+size*0.42f,size*0.28f,2,RGB(60,50,30)); rect(x+size*0.36f,y+size*0.54f,size*0.2f,2,RGB(60,50,30)); }
   } else {
     const MachineDef *m=&MACHINES[tool];
     int big=m->w>m->h?m->w:m->h; float ts=size/big;
@@ -776,4 +782,41 @@ void draw_ghost(const View *v,int tool,int x,int y,int rot,int ok){
     rect(px-2,py+H,l,2,c); rect(px-2,py+H+2-l,2,l,c);
     rect(px+W_+2-l,py+H,l,2,c); rect(px+W_,py+H+2-l,2,l,c);
   }
+}
+
+/* the zone being selected for copying */
+void draw_zone(const View *v,int x0,int y0,int x1,int y1){
+  int t; float px,py,w,h;
+  if(x0>x1){t=x0;x0=x1;x1=t;} if(y0>y1){t=y0;y0=y1;y1=t;}
+  px=sx(v,x0); py=sy(v,y0); w=(x1-x0+1)*v->tile; h=(y1-y0+1)*v->tile;
+  rect(px,py,w,h,RGBA(110,200,255,46)); frame(px,py,w,h,RGBA(150,226,255,235)); frame(px+1,py+1,w-2,h-2,RGBA(150,226,255,90));
+}
+/* the copied blueprint, floating at the cursor; red where something would not fit */
+void draw_blueprint(const View *v,int ox,int oy){
+  int i,nb=bp_nb(),np=bp_np(),bw,bh; float ts=v->tile;
+  for(i=0;i<nb;i++){
+    int type,rot,x,y,w,h,ok; float px,py;
+    bp_building(i,&type,&rot,&x,&y); footprint(type,rot,&w,&h);
+    px=sx(v,ox+x); py=sy(v,oy+y);
+    if(px>SCR_W||py>SCR_H||px+w*ts<0||py+h*ts<0) continue;
+    ok=can_place(type,ox+x,oy+y,rot);
+    rect(px,py,w*ts,h*ts,ok?alpha(MACHINES[type].color,150):RGBA(255,70,70,150));
+    frame(px,py,w*ts,h*ts,ok?RGBA(150,255,200,230):RGBA(255,110,110,240));
+    if(ts>=10 && has_output(type)){
+      float ax=px+w*ts*0.5f+DX[rot]*(w*ts*0.5f+1), ay=py+h*ts*0.5f+DY[rot]*(h*ts*0.5f+1);
+      tri(ax+DX[rot]*4,ay+DY[rot]*4,RGB(255,255,255),ax-DY[rot]*3,ay+DX[rot]*3,RGB(255,255,255),ax+DY[rot]*3,ay-DX[rot]*3,RGB(255,255,255));
+    }
+  }
+  for(i=0;i<np;i++){
+    int type,dir,x,y,ok; float px,py,cx,cy;
+    bp_pipe(i,&type,&dir,&x,&y);
+    px=sx(v,ox+x); py=sy(v,oy+y);
+    if(px>SCR_W||py>SCR_H||px+ts<0||py+ts<0) continue;
+    ok=ox+x>=0&&oy+y>=0&&ox+x<MW&&oy+y<MH&&in_land(ox+x,oy+y)&&!W.bmap[oy+y][ox+x]&&!W.pipe[oy+y][ox+x].type;
+    cx=px+ts*0.5f; cy=py+ts*0.5f;
+    rect(px+ts*0.2f,py+ts*0.2f,ts*0.6f,ts*0.6f,ok?RGBA(170,190,230,170):RGBA(255,80,80,170));
+    if(type==P_PIPE) line(cx-DX[dir]*ts*0.3f,cy-DY[dir]*ts*0.3f,cx+DX[dir]*ts*0.3f,cy+DY[dir]*ts*0.3f,1,RGB(255,255,255));
+  }
+  bp_size(&bw,&bh);
+  frame(sx(v,ox)-1,sy(v,oy)-1,bw*ts+2,bh*ts+2,RGBA(255,230,180,150));
 }

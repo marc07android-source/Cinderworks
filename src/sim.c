@@ -122,7 +122,9 @@ int in_land(int x,int y){
 void sim_relink(void){
   int t; for(t=0;t<B_COUNT;t++) split_face[t]=two_outputs(t);
   net_dirty=order_dirty=1; income_acc=income_t=0; memset(&S,0,sizeof(S)); S.crank=-1; }
+int PINS[MAXPIN], npins, pins_shown=1;
 void sim_new(void){
+  npins=0; pins_shown=1;
   memset(&W,0,sizeof(W));
   W.money=1000; W.autowire=1; W.zoom=2;
   W.cam_x=MW/2; W.cam_y=MH/2; W.time=10;
@@ -148,6 +150,7 @@ int can_place(int type,int x,int y,int rot){
   return 1;
 }
 int tool_cost(int t){
+  if(t>=T_WIRE) return 0;
   if(t==T_PIPE) return PIPE_COST;
   if(t==T_JUNCTION) return JUNCTION_COST;
   if(t==T_BRIDGE) return BRIDGE_COST;
@@ -956,4 +959,94 @@ void sim_offline(double seconds,OfflineReport *r){
   W.pollution=W.last_target+(W.pollution-W.last_target)*(float)exp(-0.03*(seconds>600?600:seconds));
   W.time+=(float)fmod(seconds,DAY_LEN);
   W.weather=WX_CLEAR; W.weather_left=90;
+}
+
+
+/* ---------------------------------------------------------------- pins */
+int pin_find(int recipe){ int i; for(i=0;i<npins;i++) if(PINS[i]==recipe) return i; return -1; }
+int pin_toggle(int recipe){
+  int i=pin_find(recipe);
+  if(i>=0){ for(;i<npins-1;i++) PINS[i]=PINS[i+1]; npins--; return 0; }
+  if(npins>=MAXPIN||recipe<0||recipe>=NRECIPES) return -1;
+  PINS[npins++]=recipe; return 1;
+}
+
+/* ---------------------------------------------------------------- blueprints */
+typedef struct { uint8_t type, rot, x, y; } BpB;
+typedef struct { uint8_t x, y, type, dir; } BpP;
+static struct { int n, np, nw, w, h; BpB b[MAXB]; BpP p[MW*MH]; Wire wr[MAXW]; } BP;
+
+int bp_valid(void){ return BP.n+BP.np>0; }
+void bp_size(int *w,int *h){ *w=BP.w; *h=BP.h; }
+void bp_counts(int *b,int *p){ *b=BP.n; *p=BP.np; }
+int bp_nb(void){ return BP.n; }
+int bp_np(void){ return BP.np; }
+void bp_building(int i,int *type,int *rot,int *x,int *y){ *type=BP.b[i].type; *rot=BP.b[i].rot; *x=BP.b[i].x; *y=BP.b[i].y; }
+void bp_pipe(int i,int *type,int *dir,int *x,int *y){ *type=BP.p[i].type; *dir=BP.p[i].dir; *x=BP.p[i].x; *y=BP.p[i].y; }
+
+int bp_copy(int x0,int y0,int x1,int y1){
+  static int map[MAXB]; int i,x,y,t;
+  if(x0>x1){t=x0;x0=x1;x1=t;}
+  if(y0>y1){t=y0;y0=y1;y1=t;}
+  if(x0<0) x0=0;
+  if(y0<0) y0=0;
+  if(x1>=MW) x1=MW-1;
+  if(y1>=MH) y1=MH-1;
+  BP.n=BP.np=BP.nw=0; BP.w=x1-x0+1; BP.h=y1-y0+1;
+  for(i=0;i<MAXB;i++){
+    const Building *b=&W.b[i]; int w,h; map[i]=-1;
+    if(!b->type||b->type==B_RUIN) continue;
+    footprint(b->type,b->rot,&w,&h);
+    if(b->x<x0||b->y<y0||b->x+w-1>x1||b->y+h-1>y1) continue;
+    map[i]=BP.n; BP.b[BP.n].type=b->type; BP.b[BP.n].rot=b->rot; BP.b[BP.n].x=b->x-x0; BP.b[BP.n].y=b->y-y0; BP.n++;
+  }
+  for(y=y0;y<=y1;y++) for(x=x0;x<=x1;x++) if(W.pipe[y][x].type && !W.bmap[y][x]){
+    BP.p[BP.np].x=x-x0; BP.p[BP.np].y=y-y0; BP.p[BP.np].type=W.pipe[y][x].type; BP.p[BP.np].dir=W.pipe[y][x].dir; BP.np++;
+  }
+  for(i=0;i<W.nwires;i++){
+    int a=map[W.wire[i].a], b=map[W.wire[i].b];
+    if(a>=0&&b>=0){ BP.wr[BP.nw].a=a; BP.wr[BP.nw].b=b; BP.nw++; }
+  }
+  return BP.n+BP.np;
+}
+/* quarter turn clockwise */
+void bp_rotate(void){
+  int i, oh=BP.h, t;
+  for(i=0;i<BP.n;i++){
+    int w,h,x=BP.b[i].x,y=BP.b[i].y; footprint(BP.b[i].type,BP.b[i].rot,&w,&h);
+    BP.b[i].x=oh-y-h; BP.b[i].y=x; BP.b[i].rot=(BP.b[i].rot+1)&3;
+  }
+  for(i=0;i<BP.np;i++){
+    int x=BP.p[i].x,y=BP.p[i].y;
+    BP.p[i].x=oh-1-y; BP.p[i].y=x; BP.p[i].dir=(BP.p[i].dir+1)&3;
+  }
+  t=BP.w; BP.w=BP.h; BP.h=t;
+}
+double bp_cost(void){
+  double c=0; int i;
+  for(i=0;i<BP.n;i++) c+=tool_cost(BP.b[i].type);
+  for(i=0;i<BP.np;i++) c+=tool_cost(BP.p[i].type==P_PIPE?T_PIPE:BP.p[i].type==P_JUNCTION?T_JUNCTION:T_BRIDGE);
+  return c;
+}
+void bp_paste(int ox,int oy,BpResult *r){
+  static int made[MAXB]; int i, keep=W.autowire;
+  r->placed=r->skipped=0;
+  W.autowire=0; /* the copied wires are laid exactly as they were */
+  for(i=0;i<BP.n;i++){
+    int t=BP.b[i].type, x=ox+BP.b[i].x, y=oy+BP.b[i].y;
+    made[i]=-1;
+    if(unlocked(t) && can_place(t,x,y,BP.b[i].rot) && (owned(t)>0||W.money>=tool_cost(t))) made[i]=place_building(t,x,y,BP.b[i].rot);
+    if(made[i]>=0) r->placed++; else r->skipped++;
+  }
+  for(i=0;i<BP.np;i++){
+    int x=ox+BP.p[i].x, y=oy+BP.p[i].y, ok=0;
+    if(x>=0&&y>=0&&x<MW&&y<MH && !W.pipe[y][x].type && !W.bmap[y][x]) ok=place_pipe(x,y,BP.p[i].type,BP.p[i].dir);
+    if(ok) r->placed++; else r->skipped++;
+  }
+  for(i=0;i<BP.nw;i++){
+    int a=made[BP.wr[i].a], b=made[BP.wr[i].b];
+    if(a>=0&&b>=0) wire_add(a,b);
+  }
+  W.autowire=keep;
+  net_dirty=order_dirty=1;
 }

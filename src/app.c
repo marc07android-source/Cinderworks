@@ -33,6 +33,7 @@ static OfflineReport report;
 static double last_wall;
 static int env_page;
 static float autosave_t;
+static int zone_set, zone_x, zone_y;
 
 static int menu_sel, build_tab, build_sel, res_sel, help_page, title_sel, confirm_kind;
 static int back_from_book, help_back;
@@ -42,10 +43,11 @@ static int bk_mode, bk_item=I_COAL, bk_machine=B_COAL_DRILL, bk_focus, bk_link, 
 #define NHIST 24
 static struct { int mode,item,machine; } hist[NHIST];
 static int nhist;
-typedef struct { int mode, id; } Link;
-#define MAXLINK 96
+typedef struct { int mode, id, recipe; } Link;
+#define MAXLINK 256
 static Link links[MAXLINK];
 static int nlink, bk_content_h, link_y[MAXLINK];
+static int cur_recipe=-1; /* recipe whose card is being drawn */
 /* calculator */
 static int calc_item, calc_variant, calc_n=1, calc_scroll;
 
@@ -103,7 +105,7 @@ static int do_save(void){
 /* tool list for each build tab */
 static int tab_list(int tab,int *out){
   int n=0,m;
-  if(tab==K_KINDS){ out[n++]=T_PIPE; out[n++]=T_JUNCTION; out[n++]=T_BRIDGE; out[n++]=T_WIRE; return n; }
+  if(tab==K_KINDS){ out[n++]=T_PIPE; out[n++]=T_JUNCTION; out[n++]=T_BRIDGE; out[n++]=T_WIRE; out[n++]=T_COPY; out[n++]=T_PASTE; return n; }
   for(m=1;m<B_COUNT;m++) if(MACHINES[m].kind==tab && m!=B_RUIN) out[n++]=m;
   return n;
 }
@@ -112,12 +114,16 @@ static const char *tool_name(int t){
   if(t==T_JUNCTION) return "Junction";
   if(t==T_BRIDGE) return "Pipe Bridge";
   if(t==T_WIRE) return "Wire Tool";
+  if(t==T_COPY) return "Copy Zone";
+  if(t==T_PASTE) return "Paste Zone";
   return MACHINES[t].name;
 }
 static const char *tool_desc(int t){
   if(t==T_PIPE) return "Carries items and fluids, 12 per second. Hold X and move to lay a line. Side pipes merge in.";
   if(t==T_JUNCTION) return "Splits a line evenly between every pipe leading away from it.";
   if(t==T_BRIDGE) return "Lets two lines cross. Made for you when you drag straight across a pipe.";
+  if(t==T_COPY) return "Mark two corners to copy every machine, pipe and wire inside. Then paste it anywhere, as often as you like.";
+  if(t==T_PASTE) return "Places the last copied zone at the cursor. R turns it. Anything that does not fit or cost too much is skipped.";
   if(t==T_WIRE) return "Pick two machines to connect or disconnect them. Power flows through everything wired together.";
   return t>0&&t<B_COUNT ? MACHINES[t].desc : "";
 }
@@ -158,6 +164,28 @@ static void not_enough(int t){
 }
 static int affordable(int t){ return owned(t)>0 || W.money>=tool_cost(t); }
 
+static void paste_origin(int *ox,int *oy){
+  int bw,bh; bp_size(&bw,&bh);
+  *ox=cur_x()-bw/2; *oy=cur_y()-bh/2;
+}
+static void zone_click(void){
+  int n,b,p; char s[80];
+  if(!zone_set){ zone_set=1; zone_x=cur_x(); zone_y=cur_y(); say("Corner set. Move to the opposite corner and press X"); return; }
+  n=bp_copy(zone_x,zone_y,cur_x(),cur_y()); zone_set=0;
+  if(!n){ warn("Nothing in that zone"); return; }
+  bp_counts(&b,&p);
+  snprintf(s,sizeof(s),"Copied %d machines, %d pipes. X pastes, R turns it",b,p); say(s);
+  tool=T_PASTE;
+}
+static void paste_click(void){
+  int ox,oy; BpResult r; char s[80];
+  if(!bp_valid()){ warn("Nothing copied yet"); tool=T_COPY; return; }
+  paste_origin(&ox,&oy);
+  bp_paste(ox,oy,&r);
+  if(!r.placed){ warn("Nothing fits there, or not enough money"); return; }
+  if(r.skipped){ snprintf(s,sizeof(s),"Pasted %d. %d blocked or too expensive",r.placed,r.skipped); warn(s); }
+  else { snprintf(s,sizeof(s),"Pasted %d",r.placed); say(s); }
+}
 static void wire_click(void){
   int b=building_at(cur_x(),cur_y());
   if(b<0||!uses_power(W.b[b].type)){ say("Choose a machine that uses or makes power"); return; }
@@ -175,6 +203,8 @@ static void wire_click(void){
 static void place_press(void){
   int x,y; tool_origin(&x,&y);
   if(tool==T_WIRE){ wire_click(); return; }
+  if(tool==T_COPY){ zone_click(); return; }
+  if(tool==T_PASTE){ paste_click(); return; }
   if(tool==T_PIPE||tool==T_JUNCTION||tool==T_BRIDGE){
     int pt=tool==T_PIPE?P_PIPE:tool==T_JUNCTION?P_JUNCTION:P_BRIDGE;
     if(building_at(x,y)>=0||!in_land(x,y)){ say("Cannot build there"); return; }
@@ -261,7 +291,7 @@ static void play_input(float dt,const Pad *pad){
   }
   if(pressed&BTN_CROSS){
     cross_x=-1;
-    if(tool){ place_press(); dragging=tool!=T_WIRE; }
+    if(tool){ place_press(); dragging=tool<T_WIRE; }
     else {
       int b=building_at(cur_x(),cur_y());
       if(b>=0 && W.b[b].type!=B_CRANK){ inspect_b=b; screen=SC_INSPECT; return; }
@@ -281,12 +311,14 @@ static void play_input(float dt,const Pad *pad){
   while(ax_acc_y<=-1){ move_cursor(0,-1); ax_acc_y+=1; }
 
   if(pressed&BTN_R){
-    if(tool) tool_rot=(tool_rot+1)&3; else rotate_here();
+    if(tool==T_PASTE) bp_rotate();
+    else if(tool) tool_rot=(tool_rot+1)&3; else rotate_here();
   }
   if(pressed&BTN_L) l_used=0;
   if((released&BTN_L) && !l_used) pick_here();
   if(pressed&BTN_CIRCLE){
     if(wire_from>=0) wire_from=-1;
+    else if(zone_set) zone_set=0;
     else if(tool) tool=0;
     else {
       int b=building_at(cur_x(),cur_y());
@@ -304,8 +336,8 @@ static void play_input(float dt,const Pad *pad){
 }
 
 /* ---------------------------------------------------------------- menus input */
-static const char *MENU_ITEMS[]={"Resume","Recipe Book","Research","Pollution & Weather","Buy Land","Statistics","Auto-wire","How to Play","Save Game","Save & Quit to Title"};
-#define NMENU 10
+static const char *MENU_ITEMS[]={"Resume","Recipe Book","Research","Pollution & Weather","Buy Land","Statistics","Auto-wire","Pinned Recipes","How to Play","Save Game","Save & Quit to Title"};
+#define NMENU 11
 
 /* time passed while the game was closed or the PSP was asleep */
 static int apply_offline(double away){
@@ -318,7 +350,7 @@ static int apply_offline(double away){
 static void continue_game(void){
   int r=load_game(save_path);
   if(!r){ say("That save could not be read"); return; }
-  screen=SC_PLAY; tool=0; wire_from=-1; autosave_t=0;
+  screen=SC_PLAY; tool=0; wire_from=-1; autosave_t=0; zone_set=0;
   view.cx=W.cam_x+0.5f; view.cy=W.cam_y+0.5f;
   last_wall=wall_clock();
   if(r==2) say("Save from the first version upgraded");
@@ -356,7 +388,8 @@ static void input_screen(float dt,const Pad *pad){
       if(pressed&BTN_CROSS){
         int t=list[build_sel];
         if(!tool_unlocked(t)) say("Locked. Unlock it under START > Research");
-        else { tool=t; wire_from=-1; screen=SC_PLAY; }
+        else if(t==T_PASTE && !bp_valid()){ tool=T_COPY; zone_set=0; wire_from=-1; screen=SC_PLAY; warn("Nothing copied yet. Mark a zone first"); }
+        else { tool=t; wire_from=-1; zone_set=0; screen=SC_PLAY; }
       }
       if((pressed&BTN_SELECT)&&list[build_sel]<100) book_open(1,list[build_sel],SC_BUILD);
       if(pressed&(BTN_CIRCLE|BTN_TRIANGLE)) screen=SC_PLAY;
@@ -395,9 +428,10 @@ static void input_screen(float dt,const Pad *pad){
           break;
         case 5: screen=SC_STATS; break;
         case 6: W.autowire=!W.autowire; break;
-        case 7: help_page=0; help_back=SC_MENU; screen=SC_HELP; break;
-        case 8: say(do_save()?"Game saved":"Save FAILED - check the Memory Stick"); break;
-        case 9: if(do_save()){ screen=SC_TITLE; title_sel=0; } else say("Save FAILED - not quitting"); break;
+        case 7: pins_shown=!pins_shown; say(pins_shown?"Pinned recipes shown":"Pinned recipes hidden"); break;
+        case 8: help_page=0; help_back=SC_MENU; screen=SC_HELP; break;
+        case 9: say(do_save()?"Game saved":"Save FAILED - check the Memory Stick"); break;
+        case 10: if(do_save()){ screen=SC_TITLE; title_sel=0; } else say("Save FAILED - not quitting"); break;
       }
       break;
     case SC_RESEARCH:
@@ -444,7 +478,18 @@ static void input_screen(float dt,const Pad *pad){
           if(r==NRECIPES) say("This machine has no recipe to plan");
         }
       }
-      if(pressed&(BTN_START|BTN_SELECT)) screen=back_from_book;
+      if(pressed&BTN_SELECT){
+        int r=-1;
+        if(nlink && bk_focus) r=links[bk_link].recipe;
+        else if(nlink) r=links[0].recipe;
+        if(r<0) say("Press X, move onto a recipe, then SELECT to pin it");
+        else switch(pin_toggle(r)){
+          case 1: say("Pinned. It stays on screen while you build"); break;
+          case 0: say("Unpinned"); break;
+          default: warn("Pin limit reached. Unpin one first");
+        }
+      }
+      if(pressed&BTN_START) screen=back_from_book;
     } break;
     case SC_CALC: {
       int v[8], nvn=variants(calc_item,v);
@@ -549,6 +594,35 @@ static uint32_t status_color(const Building *s){
   if(s->status==ST_NOINPUT||s->status==ST_IDLE) return C_DIM;
   return C_BAD;
 }
+/* one pinned recipe as a single compact line; returns its width */
+static int pin_row(int x,int y,int ri,int draw){
+  const Recipe *rc=&RECIPES[ri]; const MachineDef *m=&MACHINES[rc->machine];
+  int k, cx=x, first=1; char b[16];
+  if(draw) text(cx,y,C_ACC,m->name);
+  cx+=text_w(m->name)+8;
+  for(k=0;k<3;k++) if(rc->in[k].item){
+    if(!first){ if(draw) text(cx,y,C_DIM,"+"); cx+=8; }
+    snprintf(b,sizeof(b),"%d",rc->in[k].n); if(draw) text(cx,y,C_TEXT,b); cx+=text_w(b)+2;
+    if(draw){ draw_item(rc->in[k].item,cx+4,y+3,4.5f); }
+    cx+=12; first=0;
+  }
+  if(draw){ text(cx,y,C_ACC,">"); }
+  cx+=10;
+  for(k=0;k<2;k++) if(rc->out[k].item){
+    snprintf(b,sizeof(b),"%d",rc->out[k].n); if(draw) text(cx,y,C_GOOD,b); cx+=text_w(b)+2;
+    if(draw){ draw_item(rc->out[k].item,cx+4,y+3,4.5f); }
+    cx+=12;
+  }
+  snprintf(b,sizeof(b),"%ss",num(rc->time)); if(draw) text(cx,y,C_DIM,b); cx+=text_w(b);
+  return cx-x;
+}
+static void draw_pins(void){
+  int i, w=0, y0=tool?70:42;
+  if(!pins_shown||!npins) return;
+  for(i=0;i<npins;i++){ int rw=pin_row(0,0,PINS[i],0); if(rw>w) w=rw; }
+  rect(3,y0,w+10,npins*12+6,RGBA(14,12,24,205)); rect(3,y0,2,npins*12+6,C_BLUE);
+  for(i=0;i<npins;i++) pin_row(8,y0+4+i*12,PINS[i],1);
+}
 static void draw_hud(void){
   char b[96];
   float d=sun_level();
@@ -598,12 +672,17 @@ static void draw_hud(void){
     draw_icon(tool,6,43,22,clock_s);
     text(32,44,C_ACC,tool_name(tool));
     if(tool==T_WIRE) text(32,55,C_DIM,wire_from<0?"pick the first end":"pick the second end");
+    else if(tool==T_COPY) text(32,55,C_DIM,zone_set?"pick the opposite corner":"pick the first corner");
+    else if(tool==T_PASTE){ int b,p; bp_counts(&b,&p); textf(32,55,C_DIM,"%d machines  $%.0f",b,bp_cost()); (void)p; }
     else if(owned(tool)>0) textf(32,55,C_GOOD,"%d in storage",owned(tool));
     else textf(32,55,affordable(tool)?C_DIM:C_BAD,"$%d",tool_cost(tool));
   }
+  draw_pins();
   if(!tool) hintbar(bi>=0 && W.b[bi].type==B_CRANK ? "HOLD X crank  SQUARE delete  R turn  SELECT recipes" :
                     "TRI build  X info  SQUARE delete  L copy  L+UP/DN zoom  SELECT book");
   else if(tool==T_PIPE) hintbar("HOLD X + move: lay pipe   R turn   SQUARE delete   O put away");
+  else if(tool==T_COPY) hintbar(zone_set?"X copy this zone   O cancel   move to size it":"X set the first corner   O put away");
+  else if(tool==T_PASTE) hintbar("X paste   R turn   TRI copy something else   O put away");
   else if(tool==T_WIRE) hintbar("X pick end   O cancel   SQUARE delete   TRI build menu");
   else hintbar("X place (hold + move for a row)   R turn   O put away   SELECT recipes");
 }
@@ -627,7 +706,7 @@ static void draw_build(void){
     text(44,y+3,un?C_TEXT:C_DIM,tool_name(m));
     if(!un) text(44,y+13,C_BAD,"locked");
     else if(owned(m)>0) textf(44,y+13,C_GOOD,"%d in storage",owned(m));
-    else if(m==T_WIRE) text(44,y+13,C_DIM,"free");
+    else if(m>=T_WIRE) text(44,y+13,C_DIM,"free");
     else textf(44,y+13,affordable(m)?C_DIM:C_BAD,"$%d",tool_cost(m));
   }
   if(first>0) text(218,50,C_ACC,"^");
@@ -733,11 +812,12 @@ static void draw_menu(void){
   panel(140,26,200,228);
   text2(216,32,C_ACC,2,"MENU");
   for(i=0;i<NMENU;i++){
-    float y=54+i*19.5f;
+    float y=54+i*18.0f;
     if(i==menu_sel) row_hl(148,y-3,184,16);
     text(158,y+1,i==menu_sel?RGB(255,244,228):C_TEXT,MENU_ITEMS[i]);
     if(i==4){ if(W.land+1<LAND_LEVELS) text_r(326,y+1,W.money>=land_cost(W.land+1)?C_GOOD:C_DIM,money_str(land_cost(W.land+1))); else text_r(326,y+1,C_DIM,"max"); }
     if(i==6) text_r(326,y+1,W.autowire?C_GOOD:C_DIM,W.autowire?"ON":"OFF");
+    if(i==7){ char b[16]; snprintf(b,sizeof(b),"%d %s",npins,pins_shown?"SHOWN":"HIDDEN"); text_r(326,y+1,pins_shown?C_GOOD:C_DIM,b); }
   }
   hintbar("X select   O back");
 }
@@ -787,7 +867,7 @@ static int vis(int y,int h){ return y>=clip_top && y+h<=clip_bot; }
 static void link_box(int x,int y,int w,int mode,int id){
   if(nlink<MAXLINK){
     if(bk_focus && nlink==bk_link && vis(y,11)){ rect(x-2,y-2,w+4,12,RGBA(255,150,70,90)); frame(x-2,y-2,w+4,12,C_ACC); }
-    links[nlink].mode=mode; links[nlink].id=id; link_y[nlink]=y; nlink++;
+    links[nlink].mode=mode; links[nlink].id=id; links[nlink].recipe=cur_recipe; link_y[nlink]=y; nlink++;
   }
 }
 static int item_chip(int x,int y,int item,int n,float per_s,uint32_t col){
@@ -798,9 +878,10 @@ static int item_chip(int x,int y,int item,int n,float per_s,uint32_t col){
   if(vis(y,9)){ draw_item(item,x+4,y+3,4.5f); text(x+13,y,col,b); }
   return 11;
 }
-static int recipe_card(int x,int y,int w,const Recipe *rc){
+static int recipe_card(int x,int y,int w,const Recipe *rc,int go){
   const MachineDef *m=&MACHINES[rc->machine];
-  int y0=y, k, lines=0;
+  int y0=y, k, lines=0, pinned=pin_find((int)(rc-RECIPES))>=0;
+  cur_recipe=(int)(rc-RECIPES);
   for(k=0;k<3;k++) if(rc->in[k].item) lines++;
   for(k=0;k<2;k++) if(rc->out[k].item) lines++;
   {
@@ -809,11 +890,18 @@ static int recipe_card(int x,int y,int w,const Recipe *rc){
   }
   link_box(x,y,text_w(m->name),1,rc->machine);
   if(vis(y,9)){ text(x,y,unlocked(rc->machine)?C_ACC:RGB(190,140,110),m->name); if(!unlocked(rc->machine)) text(x+text_w(m->name)+6,y,C_BAD,"locked"); }
+  if(pinned && vis(y,9)){ int px=x+text_w(m->name)+(unlocked(rc->machine)?8:50); rect(px-2,y-1,text_w("PINNED")+4,10,RGBA(255,150,70,90)); text(px,y,C_ACC,"PINNED"); }
+  if(go>0){
+    char gb[48]; int gx; snprintf(gb,sizeof(gb),"> %s",ITEMS[go].name); gx=x+w-14-text_w(gb);
+    link_box(gx,y,text_w(gb),0,go);
+    if(vis(y,9)) text(gx,y,C_GOOD,gb);
+  }
   y+=11;
   if(vis(y,9)) textf(x,y,C_DIM,"%s s per cycle   %s kMF/s",num(rc->time),num(m->power));
   y+=12;
   for(k=0;k<3;k++) if(rc->in[k].item){ if(vis(y,9)) text(x,y,C_DIM,"in"); y+=item_chip(x+24,y,rc->in[k].item,rc->in[k].n,rc->in[k].n/rc->time,C_TEXT); }
   for(k=0;k<2;k++) if(rc->out[k].item){ if(vis(y,9)) text(x,y,C_GOOD,"out"); y+=item_chip(x+24,y,rc->out[k].item,rc->out[k].n,rc->out[k].n/rc->time,C_GOOD); }
+  cur_recipe=-1;
   return y-y0+10;
 }
 static void draw_book(void){
@@ -849,7 +937,7 @@ static void draw_book(void){
     y+=15;
     if(vis(y,9)) text(154,y,C_ACC,"MADE IN");
     y+=13;
-    for(r=0;r<NRECIPES;r++) if(RECIPES[r].out[0].item==sel||RECIPES[r].out[1].item==sel){ y+=recipe_card(158,y,314,&RECIPES[r]); made++; }
+    for(r=0;r<NRECIPES;r++) if(RECIPES[r].out[0].item==sel||RECIPES[r].out[1].item==sel){ y+=recipe_card(158,y,314,&RECIPES[r],RECIPES[r].out[0].item!=sel?RECIPES[r].out[0].item:0); made++; }
     if(sel==I_EXHAUST||sel==I_RESIDUE){
       int src=sel==I_EXHAUST?B_BIG_COAL:B_SCRUBBER;
       char b[64]; snprintf(b,sizeof(b),"%s %s",sel==I_EXHAUST?"Given off by":"Also left behind by",MACHINES[src].name);
@@ -860,11 +948,8 @@ static void draw_book(void){
     if(vis(y,9)) text(154,y,C_ACC,"USED IN");
     y+=13;
     for(r=0;r<NRECIPES;r++) for(k=0;k<3;k++) if(RECIPES[r].in[k].item==sel){
-      const Recipe *rc=&RECIPES[r]; char b[96];
-      snprintf(b,sizeof(b),"%s  (%s)",ITEMS[rc->out[0].item].name,MACHINES[rc->machine].name);
-      link_box(158,y,text_w(b)+13,0,rc->out[0].item);
-      if(vis(y,9)){ draw_item(rc->out[0].item,162,y+3,4.5f); text(171,y,C_TEXT,b); }
-      y+=12; used++;
+      y+=recipe_card(158,y,314,&RECIPES[r],RECIPES[r].out[0].item!=sel?RECIPES[r].out[0].item:0); used++;
+      break;
     }
     for(k=1;k<B_COUNT;k++) if(MACHINES[k].fuel==sel||MACHINES[k].fuel2==sel){
       char b[64]; snprintf(b,sizeof(b),"Fuel for %s",MACHINES[k].name);
@@ -897,7 +982,7 @@ static void draw_book(void){
     y+=6;
     for(r=0;r<NRECIPES;r++) if(RECIPES[r].machine==sel){
       if(!any){ if(vis(y,9)) text(154,y,C_ACC,"RECIPES"); y+=13; any=1; }
-      y+=recipe_card(158,y,314,&RECIPES[r]);
+      y+=recipe_card(158,y,314,&RECIPES[r],RECIPES[r].out[0].item);
     }
     if(sel==B_LAB2){
       if(vis(y,9)) text(154,y,C_ACC,"RP MULTIPLIERS");
@@ -922,8 +1007,8 @@ static void draw_book(void){
     float h=220.0f*220/bk_content_h, p=bk_scroll/(float)(bk_content_h-210); if(p>1)p=1;
     rect(471,32,2,220,RGB(40,34,58)); rect(471,32+p*(220-h),2,h,C_ACC);
   }
-  hintbar(bk_focus?"UP/DOWN links  X follow  O back  SQUARE ratio calculator  START close":
-                   "UP/DOWN pick  L/R skip  X open  SQUARE ratio calculator  O close");
+  hintbar(bk_focus?"UP/DOWN links  X follow  O back  SELECT pin  SQUARE ratio  START close":
+                   "UP/DOWN pick  L/R skip  X open  SELECT pin  SQUARE ratio  O close");
 }
 
 static void draw_calc(void){
@@ -1035,7 +1120,9 @@ static void draw_help(void){
     "Research has a SOFT CAP: more stations raise it.",
     "A machine picks its recipe from what you feed it.",
     "A Chimney gets rid of fluids you do not want.",
-    "The game autosaves every few minutes.",0};
+    "COPY ZONE / PASTE ZONE (PIPES tab) copy whole",
+    "factories. R turns the copy. Pin recipes in the",
+    "book with SELECT; they stay on screen.",0};
   static const char *P3[]={
     "Pollution has six levels, from Pristine (bonuses)",
     "to Critical. See START > Pollution & Weather.",
@@ -1221,6 +1308,13 @@ void app_draw(float dt){
             line(sx(&view,a->x+w*0.5f),sy(&view,a->y+h*0.5f),sx(&view,W.cam_x+0.5f),sy(&view,W.cam_y+0.5f),2,RGBA(140,220,255,230)); }
         }
         draw_ghost(&view,0,W.cam_x,W.cam_y,0,1);
+      } else if(tool==T_COPY){
+        if(zone_set) draw_zone(&view,zone_x,zone_y,W.cam_x,W.cam_y);
+        draw_ghost(&view,0,W.cam_x,W.cam_y,0,1);
+      } else if(tool==T_PASTE){
+        int ox,oy; paste_origin(&ox,&oy);
+        draw_blueprint(&view,ox,oy);
+        draw_ghost(&view,0,W.cam_x,W.cam_y,0,1);
       } else if(tool){
         tool_origin(&x,&y);
         draw_ghost(&view,tool,x,y,tool_rot,tool<100?can_place(tool,x,y,tool_rot)&&affordable(tool):in_land(x,y)&&building_at(x,y)<0);
@@ -1259,3 +1353,7 @@ void app_init(const char *path){
 int app_wants_quit(void){ return quit_flag; }
 /* HOME > Quit keeps your progress */
 void app_shutdown(void){ if(playing()) save_game(save_path); }
+
+/* used by the screenshot tool */
+void app_test_book(int mode,int id){ book_open(mode,id,SC_PLAY); }
+void app_test_tool(int t){ screen=SC_PLAY; tool=t; zone_set=0; }

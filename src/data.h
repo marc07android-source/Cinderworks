@@ -46,7 +46,7 @@ enum {
 /* kinds are also the build menu tabs; only K_POWER changes behaviour */
 enum { K_EXTRACTOR, K_FACTORY, K_CHEM, K_POWER, K_NUCLEAR, K_TRADE, K_KINDS };
 /* special tools shown in the build menu */
-enum { T_PIPE = 100, T_JUNCTION, T_BRIDGE, T_WIRE };
+enum { T_PIPE = 100, T_JUNCTION, T_BRIDGE, T_WIRE, T_COPY, T_PASTE };
 
 typedef struct {
   const char *name;

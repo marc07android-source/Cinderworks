@@ -131,6 +131,25 @@ float wind_factor(void);
 
 int unlocked(int machine);
 int tool_unlocked(int tool);
+
+/* ---- blueprints: copy a zone, paste it elsewhere ---- */
+typedef struct { int placed, skipped; } BpResult;
+int  bp_copy(int x0,int y0,int x1,int y1);   /* items captured, 0 = nothing */
+int  bp_valid(void);
+void bp_size(int *w,int *h);
+void bp_counts(int *buildings,int *pipes);
+void bp_rotate(void);
+double bp_cost(void);
+void bp_paste(int ox,int oy,BpResult *r);
+int  bp_nb(void), bp_np(void);
+void bp_building(int i,int *type,int *rot,int *x,int *y);
+void bp_pipe(int i,int *type,int *dir,int *x,int *y);
+
+/* ---- pinned recipes, shown on screen while you build ---- */
+#define MAXPIN 6
+extern int PINS[MAXPIN], npins, pins_shown;
+int  pin_find(int recipe);
+int  pin_toggle(int recipe);  /* 1 pinned, 0 unpinned, -1 list full */
 int research_state(int node); /* 0 locked, 1 available, 2 done */
 int research_buy(int node);
 

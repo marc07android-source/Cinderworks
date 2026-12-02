@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <time.h>
 #include "sim.h"
 #include "save.h"
@@ -27,6 +28,11 @@ typedef struct {
   Wire wire[MAXW];
 } WorldV1;
 
+/* pinned recipes ride after the world, so older saves and older builds both still work */
+#define PIN_MAGIC 0x314e4950u /* PIN1 */
+typedef struct { uint32_t magic; int32_t n, shown, pin[MAXPIN]; uint32_t sum; } PinBlock;
+static PinBlock pin_in; static int pin_have;
+
 double clock_skew;
 double wall_clock(void){ return (double)time(NULL)+clock_skew; }
 
@@ -44,6 +50,13 @@ int save_game(const char *path){
   h.sum=checksum(&W,sizeof(W));
   f=fopen(tmp,"wb"); if(!f) return 0;
   ok=fwrite(&h,sizeof(h),1,f)==1 && fwrite(&W,sizeof(W),1,f)==1;
+  if(ok){
+    PinBlock pb; int i; memset(&pb,0,sizeof(pb));
+    pb.magic=PIN_MAGIC; pb.n=npins; pb.shown=pins_shown;
+    for(i=0;i<npins;i++) pb.pin[i]=PINS[i];
+    pb.sum=checksum(&pb,offsetof(PinBlock,sum));
+    ok=fwrite(&pb,sizeof(pb),1,f)==1;
+  }
   if(fclose(f)) ok=0;
   if(!ok){ remove(tmp); return 0; }
   remove(path);
@@ -57,7 +70,10 @@ static int read_into(const char *path){
   if(!f) return 0;
   if(fread(&h,sizeof(h),1,f)==1 && h.magic==MAGIC &&
      ((h.version==2 && h.size==sizeof(World)) || (h.version==1 && h.size==sizeof(WorldV1))) &&
-     fread(&scratch,h.size,1,f)==1 && checksum(&scratch,h.size)==h.sum) ver=h.version;
+     fread(&scratch,h.size,1,f)==1 && checksum(&scratch,h.size)==h.sum){
+    ver=h.version; pin_have=0;
+    if(fread(&pin_in,sizeof(pin_in),1,f)==1 && pin_in.magic==PIN_MAGIC && pin_in.sum==checksum(&pin_in,offsetof(PinBlock,sum))) pin_have=1;
+  }
   fclose(f);
   return ver;
 }
@@ -89,6 +105,11 @@ int load_game(const char *path){
     upgrade_v1(&old);
   } else memcpy(&W,&scratch.v2,sizeof(W));
   sim_relink();
+  npins=0; pins_shown=1;
+  if(ver==2 && pin_have){
+    int i; pins_shown=pin_in.shown!=0;
+    for(i=0;i<pin_in.n && i<MAXPIN;i++) if(pin_in.pin[i]>=0 && pin_in.pin[i]<NRECIPES && pin_find(pin_in.pin[i])<0) PINS[npins++]=pin_in.pin[i];
+  }
   return ver==1?2:1;
 }
 int save_exists(const char *path){
