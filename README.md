@@ -1,4 +1,4 @@
-# Cinderworks (PSP homebrew)
+# Cinderworks (PSP homebrew, also runs on PC)
 
 A 2D, top-down factory game for PSP modelled on Roblox's Industrialist.
 Drill, smelt, shape and assemble, sell by truck, research the next tier.
@@ -30,6 +30,35 @@ replace only EBOOT.PBP to keep your factory.
 | L tap / L + Up, Down | Copy what is under the cursor / zoom |
 | Select | Recipe Book (opens on the machine under the cursor) |
 | Start | Research, land, statistics, auto-wire, save |
+
+## Play on PC (Windows, Linux, macOS)
+The same game code runs in an SDL2 window, with mouse and keyboard controls. Push to GitHub and the
+**Build PC** workflow produces `Cinderworks-Windows` (Cinderworks.exe + SDL2.dll), `Cinderworks-Linux`
+and `Cinderworks-macOS`. To build yourself, install SDL2 development files and run `make -f Makefile.pc`.
+The save file lives in your user data folder (set `CINDER_PORTABLE=1` to keep it next to the program).
+Offline gains work the same way, using the computer clock.
+
+| Input | Action |
+|---|---|
+| Mouse | The build cursor follows the pointer |
+| Left click / drag | Place, inspect, hold on a crank / lay pipe or a row of machines |
+| Right click / drag | Delete (in menus: back) |
+| Wheel | Zoom at the pointer (menus: scroll). `+` `-` also zoom |
+| WASD / arrows (Shift) | Pan the view (faster) |
+| Middle drag | Grab and move the view |
+| B | Build menu |
+| C / V | Copy Zone / Paste Zone tool |
+| R | Turn the tool, pipe or machine |
+| Q | Copy what is under the pointer |
+| E | Put tool away / inspect |
+| Tab | Recipe Book (Tab on a recipe pins it) |
+| M or Esc | Menu (Esc first cancels a tool, wire or zone) |
+| Del / X | Delete at the pointer |
+| F11 or Alt+Enter | Fullscreen (window is resizable, pixels stay sharp) |
+
+All on-screen hints show the PC key names automatically. Menus are driven by wheel, click, arrows and Enter
+(no hover highlighting). Windows and macOS builds are only produced by the workflow; I could test the Linux
+backend headless with the real SDL library, not those two platforms.
 
 ## First five minutes
 1. Build a Truck Depot and a Coal Drill facing it.

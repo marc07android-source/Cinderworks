@@ -1,0 +1,11 @@
+# Desktop build (Linux, macOS, Windows via MSYS2/MinGW). Needs SDL2 development files.
+#   make -f Makefile.pc            -> ./cinderworks-pc
+CC ?= gcc
+SDLC := $(shell sdl2-config --cflags)
+SDLL := $(shell sdl2-config --libs)
+CFLAGS += -O2 -Wall -Isrc $(SDLC) -ffast-math -fsingle-precision-constant
+SRC = src/data.c src/sim.c src/gfx.c src/render.c src/app.c src/save.c src/plat_host.c src/plat_sdl.c
+cinderworks-pc: $(SRC)
+	$(CC) $(CFLAGS) $(SRC) $(SDLL) -lm -o $@
+clean:
+	rm -f cinderworks-pc cinderworks-pc.exe
