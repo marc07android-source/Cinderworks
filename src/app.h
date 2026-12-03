@@ -1,6 +1,7 @@
 #ifndef APP_H
 #define APP_H
 #include "plat.h"
+extern int plat_pc; /* 1 on the desktop build: mouse + keyboard, key names in text */
 void app_init(const char *save_path);
 void app_input(const Pad *pad, float dt);
 void app_tick(void);

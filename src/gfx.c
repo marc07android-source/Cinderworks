@@ -112,6 +112,35 @@ uint32_t mix(uint32_t a,uint32_t b,float t){
 }
 uint32_t alpha(uint32_t c,int a){ return (c&0x00ffffffu)|((uint32_t)clamp8(a)<<24); }
 
+
+/* On the desktop build every on-screen button name becomes the key or mouse
+   action that does the same job. Whole words only; longest patterns first. */
+extern int plat_pc;
+static const char *PCMAP[][2]={
+  {"L+UP/DN","WHEEL"},{"L + UP/DOWN","WHEEL"},{"L/R","Q/R"},{"D-pad","WASD"},
+  {"TRIANGLE","B"},{"TRI","B"},{"SQUARE","DEL"},{"SELECT","TAB"},{"START","M"},{"CIRCLE","ESC"},
+  {"X","CLICK"},{"O","ESC"},{"L","Q"},{0,0}};
+static int wordch(int c){ return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'; }
+const char *pc_text(const char *s){
+  static char buf[8][320]; static int k; char *o; int n=0, prev=0;
+  if(!plat_pc) return s;
+  o=buf[k=(k+1)&7];
+  while(*s && n<300){
+    int i, hit=0;
+    if(!wordch(prev)){
+      for(i=0;PCMAP[i][0];i++){
+        int l=(int)strlen(PCMAP[i][0]);
+        if(!strncmp(s,PCMAP[i][0],l) && !wordch((unsigned char)s[l]) && !(PCMAP[i][0][0]=='L'&&l==1&&s[1]=='/')){
+          int r=(int)strlen(PCMAP[i][1]);
+          memcpy(o+n,PCMAP[i][1],r); n+=r; s+=l; prev=PCMAP[i][1][r-1]; hit=1; break;
+        }
+      }
+    }
+    if(!hit){ prev=(unsigned char)*s; o[n++]=*s++; }
+  }
+  o[n]=0; return o;
+}
+
 static void glyph(float x,float y,uint32_t c,int ch,int s){
   int ox,oy; float w=6.0f*s, h=8.0f*s;
   if(ch<=32||ch>126) return;
@@ -124,6 +153,7 @@ static void glyph(float x,float y,uint32_t c,int ch,int s){
 }
 int text(float x,float y,uint32_t c,const char *s){
   int n=0;
+  s=pc_text(s);
   for(;*s;s++,n++){
     glyph(x+n*6+1,y+1,RGBA(0,0,0,(c>>24)*3/4),(unsigned char)*s,1);
     glyph(x+n*6,y,c,(unsigned char)*s,1);
@@ -141,7 +171,7 @@ void text2(float x,float y,uint32_t c,int s,const char *str){
     glyph(x+n*6*s,y,c,(unsigned char)*str,s);
   }
 }
-int text_w(const char *s){ return (int)strlen(s)*6; }
+int text_w(const char *s){ return (int)strlen(pc_text(s))*6; }
 void text_r(float xr,float y,uint32_t c,const char *s){ text(xr-text_w(s),y,c,s); }
 void text_c(float xc,float y,uint32_t c,const char *s){ text((int)(xc-text_w(s)/2),y,c,s); }
 int text_wrap(float x,float y,int width,uint32_t c,const char *s){

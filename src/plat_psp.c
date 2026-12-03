@@ -91,7 +91,7 @@ int main(void){
   app_init("cinderworks.sav");
   last=sceKernelGetSystemTimeWide();
   while(running && !app_wants_quit()){
-    Pad p; unsigned int b; float dt;
+    Pad p={0}; unsigned int b; float dt;
     sceCtrlReadBufferPositive(&c,1);
     b=c.Buttons; p.buttons=0;
 #define MAP(s,d) if(b&(s)) p.buttons|=(d)

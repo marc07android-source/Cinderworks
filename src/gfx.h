@@ -22,6 +22,7 @@ void disc(float cx,float cy,float r,uint32_t in,uint32_t out,int seg);
 void ring(float cx,float cy,float r,float th,uint32_t c,int seg);
 void glow(float cx,float cy,float r,uint32_t c); /* additive soft light */
 void shadow(float cx,float cy,float rx,float ry,int a);
+const char *pc_text(const char *s);
 int text(float x,float y,uint32_t c,const char *s);
 int textf(float x,float y,uint32_t c,const char *fmt,...);
 void text2(float x,float y,uint32_t c,int scale,const char *s);

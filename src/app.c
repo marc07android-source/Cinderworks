@@ -7,6 +7,7 @@
 #include "sim.h"
 #include "render.h"
 #include "save.h"
+#include <stdlib.h>
 
 enum { SC_TITLE, SC_PLAY, SC_BUILD, SC_INSPECT, SC_MENU, SC_RESEARCH, SC_BOOK, SC_CALC, SC_STATS, SC_HELP, SC_CONFIRM, SC_ENV, SC_OFFLINE };
 
@@ -272,11 +273,46 @@ static void pick_here(void){
   } else say("Point at something to copy it");
 }
 
+
+/* ---------------------------------------------------------------- PC mouse + keyboard */
+int plat_pc=0;
+static float pcx=60,pcy=60;            /* free camera centre, in tiles (PC only) */
+static float pmx,pmy; static unsigned prev_keys;
+static int tile_px(void){ return ZOOM_TILE[W.zoom<0||W.zoom>3?2:W.zoom]; }
+static void clamp_cam(void){ if(pcx<0)pcx=0; if(pcx>MW)pcx=MW; if(pcy<0)pcy=0; if(pcy>MH)pcy=MH; }
+static void snap_cam(void){ view.cx=pcx=W.cam_x+0.5f; view.cy=pcy=W.cam_y+0.5f; }
+/* zoom one step, keeping the tile under (mx,my) where it is */
+static void zoom_at(int dir,float mx,float my){
+  int z=W.zoom+dir; float wx,wy;
+  if(z<0||z>3) return;
+  wx=(mx-SCR_W*0.5f)/tile_px()+pcx; wy=(my-SCR_H*0.5f)/tile_px()+pcy;
+  W.zoom=z;
+  pcx=wx-(mx-SCR_W*0.5f)/tile_px(); pcy=wy-(my-SCR_H*0.5f)/tile_px();
+  clamp_cam(); view.cx=pcx; view.cy=pcy;
+}
+/* walk the build cursor to the tile under the mouse one step at a time,
+   so a fast drag still lays every pipe and paints every machine */
+static void pc_aim(float mx,float my){
+  int tx=(int)floorf((mx-SCR_W*0.5f)/tile_px()+pcx), ty=(int)floorf((my-SCR_H*0.5f)/tile_px()+pcy), guard=0;
+  if(tx<0)tx=0;
+  if(ty<0)ty=0;
+  if(tx>=MW)tx=MW-1;
+  if(ty>=MH)ty=MH-1;
+  while((W.cam_x!=tx||W.cam_y!=ty)&&guard++<400){
+    int dx=tx-W.cam_x, dy=ty-W.cam_y, ox=W.cam_x, oy=W.cam_y;
+    if(abs(dx)>=abs(dy)) move_cursor(dx>0?1:-1,0); else move_cursor(0,dy>0?1:-1);
+    if(W.cam_x==ox&&W.cam_y==oy) break;
+  }
+}
+
 static void play_input(float dt,const Pad *pad){
   int mx=dpad_step[3]?1:0, my=dpad_step[1]?1:0;
   if(dpad_step[2]) mx=-1;
   if(dpad_step[0]) my=-1;
-  if(held&BTN_L){
+  if(plat_pc){
+    mx=my=0;                       /* WASD / arrows pan the view instead */
+    if(pad->mouse_in) pc_aim(pad->mx,pad->my);
+  } else if(held&BTN_L){
     if(dpad_step[0] && W.zoom<3){ W.zoom++; }
     if(dpad_step[1] && W.zoom>0){ W.zoom--; }
     if(held&(BTN_UP|BTN_DOWN|BTN_LEFT|BTN_RIGHT)) l_used=1;
@@ -351,12 +387,12 @@ static void continue_game(void){
   int r=load_game(save_path);
   if(!r){ say("That save could not be read"); return; }
   screen=SC_PLAY; tool=0; wire_from=-1; autosave_t=0; zone_set=0;
-  view.cx=W.cam_x+0.5f; view.cy=W.cam_y+0.5f;
+  snap_cam();
   last_wall=wall_clock();
   if(r==2) say("Save from the first version upgraded");
   else if(W.saved_at>0) apply_offline(last_wall-W.saved_at);
 }
-static void new_game(void){ sim_new(); tool=0; wire_from=-1; screen=SC_PLAY; help_page=0; help_back=SC_PLAY; screen=SC_HELP; view.cx=W.cam_x+0.5f; view.cy=W.cam_y+0.5f; }
+static void new_game(void){ sim_new(); tool=0; wire_from=-1; screen=SC_PLAY; help_page=0; help_back=SC_PLAY; screen=SC_HELP; snap_cam(); }
 static int title_count(void){ return has_save?3:2; }
 
 static void input_screen(float dt,const Pad *pad){
@@ -522,14 +558,54 @@ static void input_screen(float dt,const Pad *pad){
 }
 
 static int playing_screen(void);
+static void pc_choose(int t){
+  tool=t; wire_from=-1; zone_set=0;
+  if(!tool_unlocked(t)){ tool=0; say("Locked. Unlock it under M > Research"); }
+  else if(t==T_PASTE && !bp_valid()){ tool=T_COPY; warn("Nothing copied yet. Mark a zone first"); }
+}
+/* turn mouse and keys into the pad buttons the rest of the game understands */
+static unsigned pc_buttons(const Pad *pad){
+  unsigned b=pad->buttons, kp=pad->keys&~prev_keys;
+  int play=screen==SC_PLAY;
+  prev_keys=pad->keys;
+  if(pad->mbtn&1) b|=BTN_CROSS;
+  if(pad->mbtn&2) b|=play?BTN_SQUARE:BTN_CIRCLE;
+  if(kp&KEY_ESC){
+    if(play && !(tool||wire_from>=0||zone_set)) b|=BTN_START; else b|=BTN_CIRCLE;
+  }
+  if(play){
+    if(kp&KEY_C) pc_choose(T_COPY);
+    if(kp&KEY_V) pc_choose(T_PASTE);
+    if(kp&KEY_PLUS) zoom_at(1,SCR_W*0.5f,SCR_H*0.5f);
+    if(kp&KEY_MINUS) zoom_at(-1,SCR_W*0.5f,SCR_H*0.5f);
+  }
+  return b;
+}
+static void pc_camera(const Pad *pad,float dt){
+  float sp=(pad->keys&KEY_SHIFT?900.f:450.f)/tile_px()*dt;
+  if(pad->buttons&BTN_LEFT) pcx-=sp;
+  if(pad->buttons&BTN_RIGHT) pcx+=sp;
+  if(pad->buttons&BTN_UP) pcy-=sp;
+  if(pad->buttons&BTN_DOWN) pcy+=sp;
+  if((pad->mbtn&4) && pad->mouse_in){ pcx-=(pad->mx-pmx)/tile_px(); pcy-=(pad->my-pmy)/tile_px(); }
+  pmx=pad->mx; pmy=pad->my;
+  if(pad->wheel && pad->mouse_in){ int n=abs(pad->wheel); while(n--) zoom_at(pad->wheel>0?1:-1,pad->mx,pad->my); }
+  clamp_cam(); view.cx=pcx; view.cy=pcy;
+}
+
 void app_input(const Pad *pad,float dt){
   static const unsigned DIR[4]={BTN_UP,BTN_DOWN,BTN_LEFT,BTN_RIGHT};
   int i;
-  held=pad->buttons; pressed=held&~prev_btn; released=prev_btn&~held; prev_btn=held;
+  held=plat_pc?pc_buttons(pad):pad->buttons; pressed=held&~prev_btn; released=prev_btn&~held; prev_btn=held;
   for(i=0;i<4;i++){
     dpad_step[i]=0;
     if(pressed&DIR[i]){ dpad_step[i]=1; rep_t[i]=0.24f; }
     else if(held&DIR[i]){ rep_t[i]-=dt; if(rep_t[i]<=0){ dpad_step[i]=1; rep_t[i]+=0.065f; if(rep_t[i]<0) rep_t[i]=0.065f; } }
+  }
+  if(plat_pc){
+    if(screen==SC_PLAY) pc_camera(pad,dt);
+    else if(pad->wheel) dpad_step[pad->wheel>0?0:1]=1;   /* wheel scrolls menus */
+    pmx=pad->mx; pmy=pad->my;
   }
   {
     /* the PSP's sleep switch stops the game but not the clock */
@@ -1135,7 +1211,21 @@ static void draw_help(void){
     "OFFLINE: while the game is closed or asleep, you",
     "earn at the rate of your last 8 minutes, for up",
     "to 12 hours. Research stops at your soft cap.",0};
-  const char **p=help_page==0?P0:help_page==1?P1:help_page==2?P2:P3;
+  static const char *P1PC[]={
+    "WASD / arrows   pan the view (Shift = faster)",
+    "Mouse           the build cursor follows the pointer",
+    "Left click      place / inspect / hold on a crank",
+    "Left drag       lay pipes, or place a row of machines",
+    "Right click     delete (hold and drag to clear)",
+    "Wheel           zoom at the pointer  (+ / - also zoom)",
+    "Middle drag     grab and move the view",
+    "B               build menu        C / V  copy / paste zone",
+    "R               turn the tool, pipe or machine",
+    "Q               copy what is under the pointer",
+    "E or Esc        put tool away / inspect / back",
+    "Tab             recipe book       M or Esc  menu",
+    "F11 or Alt+Enter  fullscreen",0};
+  const char **p=help_page==0?P0:help_page==1?(plat_pc?P1PC:P1):help_page==2?P2:P3;
   int i;
   rect(0,0,SCR_W,SCR_H,RGBA(6,4,14,200));
   titlebar(T[help_page]);
@@ -1257,7 +1347,7 @@ static void draw_title(void){
   glow(240,44,170,RGBA(255,110,40,50));
   text2(240-11*18/2,28,RGB(255,222,176),3,"CINDERWORKS");
   hgrad(100,56,140,1,RGBA(255,170,90,0),RGBA(255,170,90,220)); hgrad(240,56,140,1,RGBA(255,170,90,220),RGBA(255,170,90,0));
-  text_c(240,62,RGB(214,180,190),"an Industrialist-style factory for PSP");
+  text_c(240,62,RGB(214,180,190),"an Industrialist-style factory game");
   {
     const char *o[3]; int n=0;
     if(has) o[n++]="Continue";
@@ -1274,8 +1364,11 @@ void app_draw(float dt){
   view.tile=ZOOM_TILE[W.zoom<0||W.zoom>3?2:W.zoom];
   {
     float tx=W.cam_x+0.5f, ty=W.cam_y+0.5f, k=dt*14; if(k>1) k=1;
-    if(fabsf(tx-view.cx)>20||fabsf(ty-view.cy)>20){ view.cx=tx; view.cy=ty; }
-    view.cx+=(tx-view.cx)*k; view.cy+=(ty-view.cy)*k;
+    if(plat_pc){ view.cx=pcx; view.cy=pcy; }
+    else {
+      if(fabsf(tx-view.cx)>20||fabsf(ty-view.cy)>20){ view.cx=tx; view.cy=ty; }
+      view.cx+=(tx-view.cx)*k; view.cy+=(ty-view.cy)*k;
+    }
   }
   gfx_begin(RGB(14,12,22));
   if(screen==SC_TITLE||screen==SC_CONFIRM||(screen==SC_HELP&&help_back==SC_TITLE)){
@@ -1348,7 +1441,7 @@ void app_init(const char *path){
   last_wall=wall_clock();
   has_save=save_exists(save_path);
   sim_new(); screen=SC_TITLE; title_sel=0; quit_flag=0; prev_btn=0;
-  view.cx=W.cam_x+0.5f; view.cy=W.cam_y+0.5f;
+  snap_cam();
 }
 int app_wants_quit(void){ return quit_flag; }
 /* HOME > Quit keeps your progress */
