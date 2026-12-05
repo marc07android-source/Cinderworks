@@ -170,3 +170,19 @@ Coal Power Plant 6x6, Reactor Core 6x6 (and its Melted Core), Modular Turbine 6x
 - **When building:** holding an MV Pole or any power generator shows its ring on the placement ghost, and for 5 seconds after you place one (when no tool is held). The old fixed 9-tile ring on the pole ghost was wrong and is removed.
 
 - **Menu art:** `ICON0.PNG` and `PIC1.PNG` are now drawn from scratch by `tools/make_cover.py` (skyline at dusk, three machines on a belt, wordmark), with no in-game menu or buttons in them.
+
+## Version 2.5: worlds, sandbox, limits, graphics, lists
+
+- **Zoom and map.** Zoom now goes down to 2 px per tile, and the map is 256 x 256 tiles (it was 96 x 80). Old saves load; their land keeps its coordinates.
+- **Medium graphics** (MENU > Graphics: High / Medium / Low). Medium keeps the machine drawings but drops animations and glow. Low is unchanged.
+- **World Settings** (MENU): max machines (up to 50000, about 71x the default of 700), max wires (up to 100000, about 66x), offline gains cap and research speed. Raising limits shows a warning about frame rate. You cannot set a limit below what is already built.
+- **Worlds.** Up to 8 saved worlds, each with a name and a mode tag (NORMAL or SANDBOX). Title screen > Worlds: X open or create, TRIANGLE rename, SQUARE delete. New Game creates a world in a free slot.
+- **Sandbox mode.** Infinite money, all research done, free building, all land. Extra machines on the build menu's SAND tab: **Infinite Power** (1,000,000 kMF/s), **Infinite Source** (press X on it to pick any item) and **Void** (destroys anything fed in, no sale). They are hidden in normal worlds.
+- **Recipe book.** L / R now switch between Items and Machines. TRIANGLE cycles the sort: items Default, A-Z, Price high / low, Research use; machines Default, A-Z, Cost low / high, Power use, Power made.
+- **Research.** L / R pick a category (All, Energy, Production, Chemistry, Utility), TRIANGLE cycles the sort (Default, A-Z, Cost low / high).
+- **Statistics.** Total in-game time (time played plus time credited while away), items sold, machines built, power produced, meltdowns, land owned.
+- **Power poles.** Inspect (X) a pole to see power flow: wires that send power in on the left, wires that take it on the right, with totals. The split is computed along the wire tree, so on loops it is an approximation.
+
+### Honest limits
+- The PSP build has never been compiled or run on hardware here; everything was checked with the PC test build and the host renderer.
+- At the 50000 limit the PC simulates about 15000 idle machines (all the map fits) in 0.5 ms per tick. A PSP is far slower, and the render loops still visit every machine each frame, so huge factories will need Medium or Low graphics and zooming out. Autowire also scans all machines.
