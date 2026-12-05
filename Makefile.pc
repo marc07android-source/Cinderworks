@@ -4,7 +4,7 @@ CC ?= gcc
 SDLC := $(shell sdl2-config --cflags)
 SDLL := $(shell sdl2-config --libs)
 CFLAGS += -O2 -Wall -Isrc $(SDLC) -ffast-math -fsingle-precision-constant
-SRC = src/data.c src/sim.c src/gfx.c src/render.c src/app.c src/save.c src/plat_host.c src/plat_sdl.c
+SRC = src/data.c src/sim.c src/gfx.c src/render.c src/app.c src/save.c src/planner.c src/plat_host.c src/plat_sdl.c
 cinderworks-pc: $(SRC)
 	$(CC) $(CFLAGS) $(SRC) $(SDLL) -lm -o $@
 clean:

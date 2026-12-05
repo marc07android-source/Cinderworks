@@ -146,3 +146,27 @@ Coal Power Plant 6x6, Reactor Core 6x6 (and its Melted Core), Modular Turbine 6x
 - **Copy Zone / Paste Zone** (build menu, PIPES tab): X marks one corner, move, X marks the other. It captures every machine, pipe and wire fully inside. Then X pastes at the cursor, as often as you want; R turns it a quarter turn. Anything blocked, locked, or unaffordable is skipped and reported. The copy lives until you quit (it is not saved).
 - **Pins:** in the Recipe Book, move onto a recipe card (X, then Up/Down) and press SELECT to pin it (up to 6). Pinned recipes stay on screen while you play. START > Pinned Recipes hides or shows them. Pins are saved.
 - In the book, START now closes it and SELECT pins.
+
+## Version 2.2
+- **Graphics option** (START > Graphics, saved in `cinderworks.sav.cfg`): *High* is the old look. *Low* drops glows, shadows, smoke, weather particles, ash, vignette, text shadows and machine artwork (plain tinted blocks with a dot for what they make and a status light) and always draws simple pipes. In a 200-machine test field Low draws about 2-4x fewer triangles. High is also cheaper than before: straight pipe runs are one strip, smoke is capped at 14 puffs, far-zoom wires are single lines, and recipe lookups are cached.
+- **Erase Zone** (build menu, PIPES tab, next to Copy and Paste): X marks one corner, move, X again deletes every machine, pipe and wire fully inside. All of it goes to storage. A running reactor or a melted core is skipped and counted.
+- **Prices:** iron now sells for more than copper at every stage. Raw Iron $7.40 (copper 5.51), Iron Ingot $12 (copper 9), Iron Plate $15 (copper 14), Iron Coil $24 (was 17.5).
+- **Offline gains after a full power-off:** the game now reads the PSP's real-time clock directly instead of the C library's `time()`, saves when the power switch or sleep is used (so the timestamp is right), and autosaves every 60 s instead of 150 s. This has not been tested on real hardware. The PSP clock must be set correctly.
+
+## Version 2.3: Planner and more Industrialist recipes
+- **Planner** (START > Planner): pick a product and it lays out its whole supply chain as linked cards, raw inputs on the left, the product on the right. Each card shows the recipe, machine, cycle time, power, pollution, a big machine count (and how many whole machines to place) and green input / red output chips with items per second. Links are drawn between a producer's output chip and the consumer's input chip.
+  - The target has a count you set; every other step is AUTO and follows what the steps after it need, including spare output. Press X on a card to edit: UP/DOWN +-1, LEFT/RIGHT +-0.1, L/R halve or double, TRIANGLE round up, SQUARE back to automatic.
+  - TRIANGLE on a card adds a step (it offers whatever makes a missing input); SQUARE removes one; L/R switch between detailed and compact cards; SELECT opens the recipe book on that item and returns to the plan; START menu: new plan, rebalance, pin recipe, zoom to fit, clear.
+  - The bottom strip totals machines, power, pollution, build cost and the value of spare output. Up to 28 steps.
+  - The recipe book calculator now has TRIANGLE: "to planner".
+  - The plan is saved with the game (save format version 3; old saves still load and upgrade).
+- **New machines:** Liquid Boiler, Crude Oil Separator, Diesel Refinery, Foundry, Advanced Assembler, Bottling Plant (with Crude Refining, Foundry and Advanced Assembly research).
+- **New items and recipes:** Hot Crude Oil, Crude Diesel, Poor Quality Diesel, Refined Diesel, Gasoline, Black Dye, Toy, Insulated Wire, Electromagnet, Dynamite, Plastic Bottle, Water Bottle, Fuel Bottle.
+- **Honest limits:** the quantities, cycle times and power numbers of the new recipes are my own balance, not copied from Industrialist, and the Separator has two outputs (the real game has a third). The planner assumes every producer of an item shares its output with every consumer, and does not model belt or pipe throughput. Like the rest of the PSP build, this has been tested with the host test suite and rendered screenshots only; it has not been compiled for or run on real PSP hardware here.
+
+## Version 2.4: wires
+- **No wire slot cap:** machines used to take 3 wires, generators 6 and MV Poles 10. Any machine now takes as many as you need (internal safety stop at 250). The factory-wide pool of 1500 wires is unchanged.
+- **Reach rings:** a wire still has a maximum length, now shown instead of guessed. With the Wire Tool, hover a machine for a faint ring and press X for a bright one, with every machine inside the reach outlined (blue = already wired to it). Green is 12 tiles, centre to centre. The dashed amber ring is 16 tiles, the reach to an MV Pole (a pole itself reaches 16 to anything).
+- **When building:** holding an MV Pole or any power generator shows its ring on the placement ghost, and for 5 seconds after you place one (when no tool is held). The old fixed 9-tile ring on the pole ghost was wrong and is removed.
+
+- **Menu art:** `ICON0.PNG` and `PIC1.PNG` are now drawn from scratch by `tools/make_cover.py` (skyline at dusk, three machines on a belt, wordmark), with no in-game menu or buttons in them.

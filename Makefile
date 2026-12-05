@@ -1,12 +1,12 @@
 TARGET = cinderworks
-OBJS = src/data.o src/sim.o src/gfx.o src/render.o src/app.o src/save.o src/plat_psp.o
+OBJS = src/data.o src/sim.o src/gfx.o src/render.o src/app.o src/save.o src/planner.o src/plat_psp.o
 
 CFLAGS = -O2 -G0 -Wall -Isrc -ffast-math -fsingle-precision-constant
 CXXFLAGS = $(CFLAGS)
 ASFLAGS = $(CFLAGS)
 LIBDIR =
 LDFLAGS =
-LIBS = -lpspgu -lpspdisplay -lpspge -lpspctrl -lpsppower -lm
+LIBS = -lpspgu -lpspdisplay -lpspge -lpspctrl -lpsppower -lpsprtc -lm
 
 BUILD_PRX = 1
 PSP_LARGE_MEMORY = 0
