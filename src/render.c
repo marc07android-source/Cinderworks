@@ -85,7 +85,7 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
   const MachineDef *m=&MACHINES[type];
   int tw,th; float w,h,cx,cy,r,p;
   uint32_t c=m->color, top, bot;
-  int lod=ts<11;
+  int lod=ts<11||gfx_low;
   footprint(type,rot,&tw,&th);
   w=tw*ts; h=th*ts; cx=x+w/2; cy=y+h/2; r=(w<h?w:h)*0.30f; p=ts>12?2:1;
 
@@ -110,7 +110,16 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
     rect(x+3,y+h-4,1,1,RGB(150,150,166)); rect(x+w-4,y+h-4,1,1,RGB(150,150,166));
   }
 
-  switch(type){
+  if(gfx_low){
+    /* Low graphics: a plain tinted block, a dot for what it makes, a status light */
+    int it=0;
+    rect(x+p+2,y+p+2,w-p*2-4,h-p*2-4,shade(c,0.55f));
+    if(b && b->recipe>=0 && b->recipe<NRECIPES && RECIPES[b->recipe].machine==type) it=RECIPES[b->recipe].out[0].item;
+    else if(b && b->out[0].n>0) it=b->out[0].item;
+    if(it && ts>=11) rect(cx-ts*0.25f,cy-ts*0.25f,ts*0.5f,ts*0.5f,ITEMS[it].color);
+    if(on) rect(x+w-5,y+3,2,2,RGB(120,246,206));
+  }
+  switch(gfx_low?-1:type){
     case B_COAL_DRILL: case B_COPPER_DRILL: case B_IRON_DRILL: case B_BAUXITE_DRILL: case B_SAND_QUARRY: case B_URANIUM_DRILL: case B_BORAX_MINE: {
       int item=type==B_COAL_DRILL?I_COAL:type==B_COPPER_DRILL?I_RAW_COPPER:type==B_IRON_DRILL?I_RAW_IRON:type==B_BAUXITE_DRILL?I_BAUXITE:
                type==B_URANIUM_DRILL?I_RAW_URANIUM:type==B_BORAX_MINE?I_BORAX:I_SAND;
@@ -134,14 +143,14 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
         disc(tx-ts*0.12f,ty-ts*0.15f,ts*0.24f*g,RGBA(190,240,150,180),RGBA(120,190,100,0),7);
       }
     } break;
-    case B_EFURNACE: case B_IND_FURNACE: case B_BLAST: {
+    case B_EFURNACE: case B_IND_FURNACE: case B_BLAST: case B_FOUNDRY: {
       furnace_mouth(x+w*0.24f,y+h*0.46f,w*0.52f,h*0.32f,t+x*0.1f,on);
       rect(x+w*0.18f,y+h*0.16f,w*0.18f,h*0.24f,shade(c,0.35f));
       rect(x+w*0.64f,y+h*0.16f,w*0.18f,h*0.24f,shade(c,0.35f));
       if(type==B_BLAST){ hole(cx,y+h*0.24f,ts*0.45f); if(on) disc(cx,y+h*0.24f,ts*0.28f,RGB(255,200,90),RGB(220,70,20),10); }
       if(type==B_IND_FURNACE && on) glow(cx,y+h*0.25f,ts,RGBA(120,170,255,150));
     } break;
-    case B_MOLDER: case B_PLASTIC: {
+    case B_MOLDER: case B_PLASTIC: case B_BOTTLER: {
       int i; for(i=0;i<3;i++){
         float k=on?fmodf(anim*0.8f+i/3.0f,1.0f):0.2f;
         uint32_t hot=type==B_MOLDER?mix(RGB(255,170,60),RGB(150,150,170),k):mix(RGB(250,250,255),RGB(170,176,196),k);
@@ -174,7 +183,7 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
       gear(x+w*0.34f,cy,r*0.85f,anim*4,RGB(186,172,156));
       gear(x+w*0.68f,cy,r*0.85f,-anim*4+0.4f,RGB(160,148,138));
     } break;
-    case B_CRAFT: {
+    case B_CRAFT: case B_ADV_CRAFT: {
       float k=on?sinf(anim*4):0.3f, k2=on?cosf(anim*3):-0.2f;
       rect(cx-ts*0.55f,cy-ts*0.4f,ts*1.1f,ts*0.8f,RGB(18,20,30));
       line(x+w*0.16f,y+h*0.2f,cx+k*ts*0.4f,cy,p+1,RGB(240,196,76));
@@ -183,7 +192,7 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
       disc(x+w*0.84f,y+h*0.8f,ts*0.2f,RGB(255,220,120),RGB(150,110,40),8);
       if(on&&k>0.8f) glow(cx+k*ts*0.4f,cy,ts,RGBA(120,200,255,220));
     } break;
-    case B_DISTILLERY: case B_REACTOR: case B_BOILER: case B_SCRUBBER: {
+    case B_DISTILLERY: case B_REACTOR: case B_BOILER: case B_SCRUBBER: case B_LIQ_BOILER: case B_DIESEL_REF: {
       uint32_t lc=type==B_DISTILLERY?RGB(226,206,90):type==B_BOILER?RGB(255,140,80):type==B_SCRUBBER?RGB(110,240,220):RGB(110,230,150);
       int i,n=type==B_DISTILLERY?3:2;
       for(i=0;i<n;i++){
@@ -311,7 +320,7 @@ void draw_machine(const Building *b,int type,int rot,float x,float y,float ts,fl
         rect(px+1,py+1,w*0.34f-2,h*0.34f-2,mix(RGB(56,120,170),RGB(232,230,222),k));
       }
     } break;
-    case B_OIL_SEP: {
+    case B_OIL_SEP: case B_CRUDE_SEP: {
       int i; for(i=0;i<3;i++){
         float tx=x+w*(i+0.5f)/3, rr=w*0.13f;
         vat(tx,y+h*0.36f,rr,i==0?RGB(210,200,90):i==1?RGB(160,120,60):RGB(236,226,140),on,anim+i*0.3f,!lod);
@@ -500,8 +509,11 @@ static void draw_pipe_base(int x,int y,float px,float py,float ts,int pass,float
   }
 }
 
+static int smoke_n;
 static void draw_smoke(float x,float y,float ts,float t,int seed,uint32_t c,float amt){
-  int i; for(i=0;i<3;i++){
+  int i;
+  if(smoke_n>=14) return;   /* the nearest-to-first 14 puffs are plenty and keep the frame cheap */
+  smoke_n++; for(i=0;i<3;i++){
     float k=fmodf(t*0.45f+i/3.0f+seed*0.137f,1.0f), r=ts*(0.22f+k*0.7f)*(0.7f+0.5f*amt);
     float drift=W.weather==WX_WINDY||W.weather==WX_STORM?3.2f:1.4f;
     disc(x+k*ts*drift+sinf(t+i+seed)*ts*0.15f,y-k*ts*2.0f,r,alpha(c,(int)(100*(1-k)*(amt>1?1:amt))),alpha(c,0),10);
@@ -512,7 +524,7 @@ static void draw_smoke(float x,float y,float ts,float t,int seed,uint32_t c,floa
 static void draw_haze(float t){
   float p=W.pollution; int i;
   if(p>3) rect(0,0,SCR_W,SCR_H,RGBA(128,104,46,(int)(p*0.65f)));
-  if(p>=40){
+  if(p>=40 && !gfx_low){
     float k=(p-40)/60.0f; if(k>1)k=1;
     for(i=0;i<7;i++){
       float px=fmodf(i*131.0f+t*(7+i*1.7f),SCR_W+240)-120, py=30+(i*97)%220;
@@ -535,6 +547,12 @@ static void draw_rain(float t,int n,float slant,uint32_t c){
 }
 static void draw_weather(float t){
   int i;
+  if(gfx_low){   /* just the colour of the sky */
+    if(W.weather==WX_ACID) rect(0,0,SCR_W,SCR_H,RGBA(60,110,20,42));
+    else if(W.weather==WX_CLOUDY||W.weather==WX_RAIN||W.weather==WX_STORM) rect(0,0,SCR_W,SCR_H,RGBA(14,18,34,W.weather==WX_STORM?88:44));
+    else if(W.weather==WX_FOG) rect(0,0,SCR_W,SCR_H,RGBA(180,186,170,46));
+    return;
+  }
   switch(W.weather){
     case WX_CLOUDY: case WX_STORM: case WX_RAIN: case WX_ACID:
       rect(0,0,SCR_W,SCR_H,W.weather==WX_ACID?RGBA(60,110,20,42):RGBA(14,18,34,W.weather==WX_STORM?88:44));
@@ -575,6 +593,12 @@ static void draw_weather(float t){
   }
 }
 
+#ifdef PHASE_PROFILE
+extern void phase_mark(const char *n);
+#define PH(n) do{ gfx_flush(); phase_mark(n); }while(0)
+#else
+#define PH(n) ((void)0)
+#endif
 void draw_world(const View *v,float t,int show_wires){
   int ts=v->tile, x, y, i;
   int x0=(int)floorf(v->cx-SCR_W*0.5f/ts)-1, x1=(int)ceilf(v->cx+SCR_W*0.5f/ts)+1;
@@ -585,7 +609,8 @@ void draw_world(const View *v,float t,int show_wires){
   land_rect(W.land,&la,&lb,&lc,&ld);
 
   /* ground: big blended patches, drawn 4x4 tiles at a time */
-  {
+  if(gfx_low) rect(0,0,SCR_W,SCR_H,mix(g0,g1,0.5f));
+  else {
     int bx,by;
     for(by=y0&~3;by<y1;by+=4) for(bx=x0&~3;bx<x1;bx+=4){
       uint32_t a=mix(g0,g1,(hash(bx,by)&255)/255.0f), b=mix(g0,g1,(hash(bx+4,by)&255)/255.0f);
@@ -594,16 +619,17 @@ void draw_world(const View *v,float t,int show_wires){
       quad4(px,py,a,px+s,py,b,px+s,py+s,c,px,py+s,d);
     }
   }
-  if(ts>=12) for(y=y0;y<y1;y++) for(x=x0;x<x1;x++){
+  if(ts>=12 && !gfx_low) for(y=y0;y<y1;y++) for(x=x0;x<x1;x++){
     unsigned h=hash(x*3+7,y*5+1);
     if((h&7)==0) rect(sx(v,x)+(h>>8)%ts,sy(v,y)+(h>>16)%ts,2,1,RGBA(150,140,170,60));
     else if((h&31)==1) rect(sx(v,x)+(h>>8)%ts,sy(v,y)+(h>>16)%ts,1,1,RGBA(255,170,100,80));
   }
   /* plot grid */
-  if(ts>=12){
+  if(ts>=12 && !gfx_low){
     for(x=x0;x<=x1;x++) if(x>=la&&x<=lc) rect(sx(v,x),sy(v,lb),1,(ld-lb)*ts,RGBA(170,160,210,22));
     for(y=y0;y<=y1;y++) if(y>=lb&&y<=ld) rect(sx(v,la),sy(v,y),(lc-la)*ts,1,RGBA(170,160,210,22));
   }
+  PH("ground");
   /* outside the plot is dark, with a lantern-lit fence */
   {
     uint32_t dk=RGBA(6,5,12,185);
@@ -624,29 +650,35 @@ void draw_world(const View *v,float t,int show_wires){
   {
     int crowd=0, simple;
     for(y=y0;y<y1;y++) for(x=x0;x<x1;x++) if(W.pipe[y][x].type) crowd++;
-    simple = ts<11 || crowd>380;
+    simple = ts<11 || crowd>200 || gfx_low;
     for(i=0;i<2;i++) for(y=y0;y<y1;y++) for(x=x0;x<x1;x++){
       const Pipe *p=&W.pipe[y][x];
       if(!p->type) continue;
-      if(simple && p->type==P_PIPE){ /* one strip per pass */
-        float px=sx(v,x), py=sy(v,y), m=ts*(i?0.23f:0.11f);
-        uint32_t c=i?RGB(26,25,36):RGB(104,112,138);
-        if(p->dir&1) rect(px+m,py,ts-2*m,ts,c); else rect(px,py+m,ts,ts-2*m,c);
+      if(simple && p->type==P_PIPE){ /* straight runs are one strip per pass */
+        int hz=!(p->dir&1), n=1, ax=x-(hz?1:0), ay=y-(hz?0:1);
+        float m=ts*(i?0.23f:0.11f); uint32_t c=i?RGB(26,25,36):RGB(104,112,138);
+        if(ax>=x0 && ay>=y0 && W.pipe[ay][ax].type==P_PIPE && (W.pipe[ay][ax].dir&1)==(p->dir&1)) continue; /* not the start of a run */
+        while(hz ? (x+n<x1 && W.pipe[y][x+n].type==P_PIPE && !(W.pipe[y][x+n].dir&1))
+                 : (y+n<y1 && W.pipe[y+n][x].type==P_PIPE &&  (W.pipe[y+n][x].dir&1))) n++;
+        if(hz) rect(sx(v,x),sy(v,y)+m,sx(v,x+n)-sx(v,x),ts-2*m,c);
+        else rect(sx(v,x)+m,sy(v,y),ts-2*m,sy(v,y+n)-sy(v,y),c);
       } else draw_pipe_base(x,y,sx(v,x),sy(v,y),ts,i,t);
     }
     for(y=y0;y<y1;y++) for(x=x0;x<x1;x++){
       const Pipe *p=&W.pipe[y][x]; int k;
+      if(!p->n) continue;
       for(k=0;k<p->n;k++){
         float q=p->pos[k], cx=sx(v,x)+ts*0.5f, cy=sy(v,y)+ts*0.5f, ix, iy;
         int in=p->idir[k], out=p->type==P_PIPE?p->dir:in;
         if(q<0.5f){ ix=cx-DX[in]*(0.5f-q)*ts; iy=cy-DY[in]*(0.5f-q)*ts; }
         else { ix=cx+DX[out]*(q-0.5f)*ts; iy=cy+DY[out]*(q-0.5f)*ts; }
-        if(simple){ float h=ts*0.17f+1; rect(ix-h,iy-h,h*2,h*2,ITEMS[p->item[k]].color); }
+        if(simple){ float h=ts*0.17f+1; if(!gfx_low||crowd<=200||((x+y)&1)==0) rect(ix-h,iy-h,h*2,h*2,ITEMS[p->item[k]].color); }
         else draw_item(p->item[k],ix,iy,ts*0.23f);
       }
     }
   }
 
+  PH("pipes");
   /* machines */
   for(i=0;i<MAXB;i++){
     const Building *b=&W.b[i]; int w,h;
@@ -664,6 +696,7 @@ void draw_world(const View *v,float t,int show_wires){
     }
   }
 
+  PH("machines");
   /* wires hang with a little sag; a spark runs along live ones */
   for(i=0;i<W.nwires;i++){
     const Building *a=&W.b[W.wire[i].a], *b=&W.b[W.wire[i].b];
@@ -672,6 +705,7 @@ void draw_world(const View *v,float t,int show_wires){
     ax=sx(v,a->x)+aw*ts*0.5f; ay=sy(v,a->y)+ts*0.35f; bx=sx(v,b->x)+bw*ts*0.5f; by=sy(v,b->y)+ts*0.35f;
     if((ax<0&&bx<0)||(ay<0&&by<0)||(ax>SCR_W&&bx>SCR_W)||(ay>SCR_H&&by>SCR_H)) continue;
     mx=(ax+bx)/2; my=(ay+by)/2+ts*0.5f;
+    if(gfx_low||ts<12){ line(ax,ay,bx,by,show_wires?1.6f:1.0f,show_wires?RGBA(120,210,255,235):RGBA(16,14,22,150)); continue; }
     {
       uint32_t wc=show_wires?RGBA(120,210,255,235):RGBA(16,14,22,150);
       line(ax,ay,mx,my,show_wires?1.6f:1.0f,wc); line(mx,my,bx,by,show_wires?1.6f:1.0f,wc);
@@ -683,14 +717,16 @@ void draw_world(const View *v,float t,int show_wires){
     }
   }
 
+  PH("wires");
   /* smoke, payouts */
+  smoke_n=0;
   for(i=0;i<MAXB;i++){
     const Building *b=&W.b[i]; int w,h; float px,py;
     if(!b->type) continue;
     footprint(b->type,b->rot,&w,&h);
     px=sx(v,b->x); py=sy(v,b->y);
     if(px>SCR_W+40||py>SCR_H+40||px+w*ts<-40||py+h*ts<-40) continue;
-    if(ts>=12){
+    if(ts>=12 && !gfx_low){
       if(b->type==B_CHIMNEY){ if(b->cargo_value>0.05f) draw_smoke(px+w*ts*0.5f,py+h*ts*0.4f,ts,t,i,RGB(176,150,110),0.35f+b->cargo_value/4); }
       else if(b->type==B_RUIN) draw_smoke(px+w*ts*0.5f,py+h*ts*0.4f,ts*1.6f,t,i,RGB(130,200,90),1);
       else if(b->type==B_BIG_COAL){ if(b->busy){ draw_smoke(px+w*ts*0.82f,py+h*ts*0.2f,ts,t,i,RGB(110,100,116),1.2f); draw_smoke(px+w*ts*0.27f,py+h*ts*0.27f,ts*0.8f,t,i+3,RGB(220,222,234),1); } }
@@ -702,8 +738,9 @@ void draw_world(const View *v,float t,int show_wires){
     }
   }
 
+  PH("smoke");
   /* drifting ash and embers */
-  for(i=0;i<46;i++){
+  if(!gfx_low) for(i=0;i<46;i++){
     unsigned h=hash(i,99);
     float px=fmodf((h&1023)+t*(5+(h>>10&7))-v->cx*ts*0.25f+100000,SCR_W+20)-10;
     float py=fmodf((h>>13&511)+t*(3+(h>>22&7))-v->cy*ts*0.25f+100000,SCR_H+20)-10;
@@ -711,16 +748,20 @@ void draw_world(const View *v,float t,int show_wires){
     if(i<8){ glow(px,py,4,RGBA(255,128,50,170)); rect(px,py,1,1,RGB(255,210,150)); }
     else rect(px,py,1+(i&1),1+(i&1),RGBA(184,176,200,40+(int)(h>>25)));
   }
+  PH("ash");
   draw_haze(t);
   /* night glow around busy machines */
-  if(day<0.6f) for(i=0;i<MAXB;i++){
+  if(day<0.6f && !gfx_low) for(i=0;i<MAXB;i++){
     const Building *b=&W.b[i]; int w,h;
     if(!b->type||!b->busy) continue;
     footprint(b->type,b->rot,&w,&h);
     glow(sx(v,b->x)+w*ts*0.5f,sy(v,b->y)+h*ts*0.5f,(w>h?w:h)*ts*1.1f,RGBA(255,158,84,(int)(46*(1-day/0.6f))));
   }
+  PH("haze+night");
   draw_weather(t);
+  PH("weather");
   /* vignette */
+  if(gfx_low) return;
   vgrad(0,0,SCR_W,46,RGBA(4,3,10,170),RGBA(4,3,10,0));
   vgrad(0,SCR_H-46,SCR_W,46,RGBA(4,3,10,0),RGBA(4,3,10,170));
   hgrad(0,0,56,SCR_H,RGBA(4,3,10,120),RGBA(4,3,10,0));
@@ -742,6 +783,11 @@ void draw_icon(int tool,float x,float y,float size,float t){
     disc(x+size*0.2f,y+size*0.75f,size*0.14f,RGB(255,240,200),RGB(200,150,80),8);
     disc(x+size*0.8f,y+size*0.25f,size*0.14f,RGB(255,240,200),RGB(200,150,80),8);
     line(x+size*0.2f,y+size*0.75f,x+size*0.5f,y+size*0.68f,1.6f,RGB(120,210,255)); line(x+size*0.5f,y+size*0.68f,x+size*0.8f,y+size*0.25f,1.6f,RGB(120,210,255));
+  } else if(tool==T_ERASE){
+    float l=size*0.3f, o=size*0.1f; uint32_t c=RGB(255,110,96);
+    rect(x+o,y+o,l,2,c); rect(x+o,y+o,2,l,c); rect(x+size-o-l,y+o,l,2,c); rect(x+size-o-2,y+o,2,l,c);
+    rect(x+o,y+size-o-2,l,2,c); rect(x+o,y+size-o-l,2,l,c); rect(x+size-o-l,y+size-o-2,l,2,c); rect(x+size-o-2,y+size-o-l,2,l,c);
+    line(x+size*0.32f,y+size*0.32f,x+size*0.68f,y+size*0.68f,2,c); line(x+size*0.68f,y+size*0.32f,x+size*0.32f,y+size*0.68f,2,c);
   } else if(tool==T_COPY||tool==T_PASTE){
     float l=size*0.3f, o=size*0.1f; uint32_t c=tool==T_COPY?RGB(130,214,255):RGB(126,240,180);
     rect(x+o,y+o,l,2,c); rect(x+o,y+o,2,l,c); rect(x+size-o-l,y+o,l,2,c); rect(x+size-o-2,y+o,2,l,c);
@@ -768,7 +814,6 @@ void draw_ghost(const View *v,int tool,int x,int y,int rot,int ok){
       float ax=px+w*ts*0.5f+DX[d]*(w*ts*0.5f+7), ay=py+h*ts*0.5f+DY[d]*(h*ts*0.5f+7);
       tri(ax+DX[d]*6,ay+DY[d]*6,c,ax-DY[d]*5,ay+DX[d]*5,c,ax+DY[d]*5,ay-DX[d]*5,c);
     }
-    if(tool==B_POLE){ ring(px+ts/2,py+ts/2,9*ts,1,RGBA(140,200,255,110),48); }
   } else if(tool==T_PIPE){
     float cx=px+ts*0.5f, cy=py+ts*0.5f;
     rect(px,py,ts,ts,alpha(c,45));
@@ -785,10 +830,11 @@ void draw_ghost(const View *v,int tool,int x,int y,int rot,int ok){
 }
 
 /* the zone being selected for copying */
-void draw_zone(const View *v,int x0,int y0,int x1,int y1){
+void draw_zone(const View *v,int x0,int y0,int x1,int y1,int erase){
   int t; float px,py,w,h;
   if(x0>x1){t=x0;x0=x1;x1=t;} if(y0>y1){t=y0;y0=y1;y1=t;}
   px=sx(v,x0); py=sy(v,y0); w=(x1-x0+1)*v->tile; h=(y1-y0+1)*v->tile;
+  if(erase){ rect(px,py,w,h,RGBA(255,70,60,56)); frame(px,py,w,h,RGBA(255,130,110,240)); frame(px+1,py+1,w-2,h-2,RGBA(255,90,80,100)); return; }
   rect(px,py,w,h,RGBA(110,200,255,46)); frame(px,py,w,h,RGBA(150,226,255,235)); frame(px+1,py+1,w-2,h-2,RGBA(150,226,255,90));
 }
 /* the copied blueprint, floating at the cursor; red where something would not fit */

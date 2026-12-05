@@ -17,11 +17,23 @@ PSP_HEAP_SIZE_KB(-1024);
 static unsigned int __attribute__((aligned(16))) dlist[DLIST_WORDS];
 static const uint32_t *atlas_ptr;
 static volatile int running = 1;
+static volatile int save_req = 0;
 
 static int exit_cb(int a, int b, void *c){ (void)a;(void)b;(void)c; running=0; return 0; }
+/* the power switch, sleep and shutdown: ask the game thread to write the save
+   first (the console may be gone a moment later), then let the system go on */
+static int power_cb(int unknown, int flags, void *common){
+  (void)unknown;(void)common;
+  if(flags & (PSP_POWER_CB_POWER_SWITCH|PSP_POWER_CB_SUSPENDING|PSP_POWER_CB_STANDBY)){
+    int i; save_req=1;
+    for(i=0;i<90 && save_req;i++) sceKernelDelayThread(16000);
+  }
+  return 0;
+}
 static int cb_thread(SceSize s, void *p){
   (void)s;(void)p;
   sceKernelRegisterExitCallback(sceKernelCreateCallback("exit",exit_cb,NULL));
+  scePowerRegisterCallback(0,sceKernelCreateCallback("power",power_cb,NULL));
   sceKernelSleepThreadCB();
   return 0;
 }
@@ -92,6 +104,7 @@ int main(void){
   last=sceKernelGetSystemTimeWide();
   while(running && !app_wants_quit()){
     Pad p={0}; unsigned int b; float dt;
+    if(save_req){ app_save_now(); save_req=0; }
     sceCtrlReadBufferPositive(&c,1);
     b=c.Buttons; p.buttons=0;
 #define MAP(s,d) if(b&(s)) p.buttons|=(d)

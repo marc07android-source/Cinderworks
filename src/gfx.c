@@ -34,6 +34,8 @@ void gfx_init(void){
   plat_init(atlas);
 }
 static void flush(void){ if(nv){ plat_draw(batch,nv,cur_add); nv=0; } }
+void gfx_flush(void){ flush(); }
+int gfx_low;
 void gfx_begin(uint32_t clear){ nv=0; cur_add=0; plat_begin(clear); }
 void gfx_end(void){ flush(); plat_end(); }
 static void blend(int add){ if(add!=cur_add){ flush(); cur_add=add; } }
@@ -86,7 +88,7 @@ void ring(float cx,float cy,float r,float th,uint32_t c,int seg){
 }
 void glow(float cx,float cy,float r,uint32_t c){
   float u0=GLOW_X+0.5f,v0=GLOW_Y+0.5f,u1=GLOW_X+GLOW_S-0.5f,v1=GLOW_Y+GLOW_S-0.5f;
-  if(cx+r<0||cy+r<0||cx-r>SCR_W||cy-r>SCR_H) return;
+  if(gfx_low||cx+r<0||cy+r<0||cx-r>SCR_W||cy-r>SCR_H) return;
   blend(1);
   if(nv+6>BATCH) flush();
   vtx(cx-r,cy-r,u0,v0,c); vtx(cx+r,cy-r,u1,v0,c); vtx(cx+r,cy+r,u1,v1,c);
@@ -95,7 +97,7 @@ void glow(float cx,float cy,float r,uint32_t c){
 void shadow(float cx,float cy,float rx,float ry,int a){
   float u0=GLOW_X+0.5f,v0=GLOW_Y+0.5f,u1=GLOW_X+GLOW_S-0.5f,v1=GLOW_Y+GLOW_S-0.5f;
   uint32_t c=RGBA(0,0,0,a);
-  if(cx+rx<0||cy+ry<0||cx-rx>SCR_W||cy-ry>SCR_H) return;
+  if(gfx_low||cx+rx<0||cy+ry<0||cx-rx>SCR_W||cy-ry>SCR_H) return;
   blend(0);
   if(nv+6>BATCH) flush();
   vtx(cx-rx,cy-ry,u0,v0,c); vtx(cx+rx,cy-ry,u1,v0,c); vtx(cx+rx,cy+ry,u1,v1,c);
@@ -155,7 +157,7 @@ int text(float x,float y,uint32_t c,const char *s){
   int n=0;
   s=pc_text(s);
   for(;*s;s++,n++){
-    glyph(x+n*6+1,y+1,RGBA(0,0,0,(c>>24)*3/4),(unsigned char)*s,1);
+    if(!gfx_low) glyph(x+n*6+1,y+1,RGBA(0,0,0,(c>>24)*3/4),(unsigned char)*s,1);
     glyph(x+n*6,y,c,(unsigned char)*s,1);
   }
   return n*6;

@@ -8,6 +8,8 @@
 void gfx_init(void);
 void gfx_begin(uint32_t clear);
 void gfx_end(void);
+void gfx_flush(void);
+extern int gfx_low; /* 1 = Low graphics: no glows, shadows or particles, plain machines */
 uint32_t shade(uint32_t c, float f);
 uint32_t mix(uint32_t a, uint32_t b, float t);
 uint32_t alpha(uint32_t c, int a);

@@ -180,18 +180,16 @@ float power_cap(int t){
   if(MACHINES[t].power>0 && c<6) c=6;
   return c;
 }
-int wire_limit(int t){
-  if(t==B_POLE) return 10;
-  if(MACHINES[t].kind==K_POWER) return 6;
-  return uses_power(t)?3:0;
-}
+/* No practical cap on wires per machine any more; the counter is a byte, so stop short of overflow. */
+int wire_limit(int t){ return uses_power(t)?250:0; }
 static float center_x(const Building *b){int w,h;footprint(b->type,b->rot,&w,&h);return b->x+w*0.5f;}
 static float center_y(const Building *b){int w,h;footprint(b->type,b->rot,&w,&h);return b->y+h*0.5f;}
 static float bdist(int a,int b){
   float x=center_x(&W.b[a])-center_x(&W.b[b]), y=center_y(&W.b[a])-center_y(&W.b[b]);
   return sqrtf(x*x+y*y);
 }
-static float wire_range(int a,int b){ return (W.b[a].type==B_POLE||W.b[b].type==B_POLE)?16.0f:12.0f; }
+float wire_reach(int ta,int tb){ return (ta==B_POLE||tb==B_POLE)?16.0f:12.0f; }
+static float wire_range(int a,int b){ return wire_reach(W.b[a].type,W.b[b].type); }
 int wire_find(int a,int b){
   int i; for(i=0;i<W.nwires;i++)
     if((W.wire[i].a==a&&W.wire[i].b==b)||(W.wire[i].a==b&&W.wire[i].b==a)) return i;
@@ -644,13 +642,20 @@ static int draw_power(Building *b){
   b->power-=need; if(b->power<0) b->power=0;
   return 1;
 }
+/* which recipes each machine can run, built once (the full list is long) */
+static short rec_ix[B_COUNT][40]; static unsigned char rec_n[B_COUNT]; static int rec_built;
+static void build_rec(void){
+  int r; memset(rec_n,0,sizeof(rec_n));
+  for(r=0;r<NRECIPES;r++){ int m=RECIPES[r].machine; if(m>0&&m<B_COUNT&&rec_n[m]<40) rec_ix[m][rec_n[m]++]=(short)r; }
+  rec_built=1;
+}
 static int find_recipe(const Building *b){
-  int r,k;
-  for(r=0;r<NRECIPES;r++){
-    const Recipe *rc=&RECIPES[r]; int ok=1;
-    if(rc->machine!=b->type) continue;
-    for(k=0;k<3;k++) if(rc->in[k].item && stack_count(b,rc->in[k].item)<rc->in[k].n) ok=0;
-    if(ok) return r;
+  int j,k;
+  if(!rec_built) build_rec();
+  for(j=0;j<rec_n[b->type];j++){
+    const Recipe *rc=&RECIPES[rec_ix[b->type][j]]; int ok=1;
+    for(k=0;k<3;k++) if(rc->in[k].item && stack_count(b,rc->in[k].item)<rc->in[k].n) { ok=0; break; }
+    if(ok) return rec_ix[b->type][j];
   }
   return -1;
 }
@@ -866,7 +871,7 @@ void sim_tick(void){
       if(draw_power(b)){ b->busy=1; b->status=ST_WORKING; b->anim+=TICK; }
       else { b->busy=0; b->status=ST_NOPOWER; }
     } else if(b->type==B_RUIN){ b->busy=1; b->anim+=TICK; p=25; }
-    else if(b->type==B_TREE_FARM||(!m->fuel && machine_has_recipes(b->type))) tick_machine(i);
+    else if(b->type==B_TREE_FARM||(!m->fuel && (rec_built||(build_rec(),1)) && rec_n[b->type])) tick_machine(i);
     /* what each building does to the air */
     if(b->type==B_CHIMNEY) p=b->cargo_value*2.0f;
     else if(b->type==B_SCRUBBER){ if(b->busy) p=b->recipe==I_DISTILLED?-16.0f:-6.0f; }
@@ -976,6 +981,25 @@ typedef struct { uint8_t type, rot, x, y; } BpB;
 typedef struct { uint8_t x, y, type, dir; } BpP;
 static struct { int n, np, nw, w, h; BpB b[MAXB]; BpP p[MW*MH]; Wire wr[MAXW]; } BP;
 
+int zone_erase(int x0,int y0,int x1,int y1,int *nb,int *np,int *skipped){
+  int i,x,y,t; *nb=*np=*skipped=0;
+  if(x0>x1){t=x0;x0=x1;x1=t;}
+  if(y0>y1){t=y0;y0=y1;y1=t;}
+  if(x0<0) x0=0;
+  if(y0<0) y0=0;
+  if(x1>=MW) x1=MW-1;
+  if(y1>=MH) y1=MH-1;
+  for(i=0;i<MAXB;i++){
+    const Building *b=&W.b[i]; int w,h;
+    if(!b->type) continue;
+    footprint(b->type,b->rot,&w,&h);
+    if(b->x<x0||b->y<y0||b->x+w-1>x1||b->y+h-1>y1) continue;
+    if(!can_delete(b->x,b->y)){ (*skipped)++; continue; }
+    remove_at(b->x,b->y); (*nb)++;
+  }
+  for(y=y0;y<=y1;y++) for(x=x0;x<=x1;x++) if(W.pipe[y][x].type && !W.bmap[y][x]){ remove_at(x,y); (*np)++; }
+  return *nb+*np;
+}
 int bp_valid(void){ return BP.n+BP.np>0; }
 void bp_size(int *w,int *h){ *w=BP.w; *h=BP.h; }
 void bp_counts(int *b,int *p){ *b=BP.n; *p=BP.np; }

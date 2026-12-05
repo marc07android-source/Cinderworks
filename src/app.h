@@ -8,4 +8,5 @@ void app_tick(void);
 void app_draw(float dt);
 int app_wants_quit(void);
 void app_shutdown(void);
+void app_save_now(void); /* power switch / sleep: keep the factory and the clock */
 #endif

@@ -7,7 +7,7 @@ const ItemDef ITEMS[I_COUNT] = {
  {"-",0,0,0,0},
  {"Coal",C(70,72,86),SH_ORE,5.2f,0},
  {"Raw Copper",C(214,124,74),SH_ORE,5.51f,0},
- {"Raw Iron",C(168,150,148),SH_ORE,5.8f,0},
+ {"Raw Iron",C(168,150,148),SH_ORE,7.4f,0},
  {"Water",C(70,150,235),SH_FLUID,0.1f,0},
  {"Sand",C(222,200,132),SH_DUST,2,0},
  {"Crude Oil",C(66,48,72),SH_FLUID,6,0},
@@ -16,11 +16,11 @@ const ItemDef ITEMS[I_COUNT] = {
  {"Liquid Copper",C(255,140,50),SH_FLUID,5,0},
  {"Liquid Iron",C(255,108,70),SH_FLUID,5,0},
  {"Copper Ingot",C(236,146,86),SH_INGOT,9,1.5f},
- {"Iron Ingot",C(190,196,210),SH_INGOT,9,1.0f},
+ {"Iron Ingot",C(190,196,210),SH_INGOT,12,1.0f},
  {"Copper Plate",C(240,160,100),SH_PLATE,14,6},
  {"Copper Wire",C(255,176,96),SH_COIL,7.31f,0},
- {"Iron Plate",C(172,182,200),SH_PLATE,3.5f,1.5f},
- {"Iron Coil",C(150,170,198),SH_COIL,17.5f,4},
+ {"Iron Plate",C(172,182,200),SH_PLATE,15,1.5f},
+ {"Iron Coil",C(150,170,198),SH_COIL,24,4},
  {"Nails",C(206,210,222),SH_ROD,4,0},
  {"Chunk Plank",C(180,130,76),SH_LOG,6,0},
  {"Planks",C(214,166,100),SH_PLATE,5,0},
@@ -82,6 +82,19 @@ const ItemDef ITEMS[I_COUNT] = {
  {"Spent Fuel Rod",C(130,140,90),SH_ROD,0,0},
  {"Hot Distilled Water",C(255,150,150),SH_FLUID,1,0},
  {"HP Steam",C(255,225,225),SH_FLUID,1,0},
+ {"Hot Crude Oil",C(214,96,52),SH_FLUID,14,0},
+ {"Crude Diesel",C(168,128,60),SH_FLUID,22,0},
+ {"Poor Quality Diesel",C(196,140,52),SH_FLUID,28,0},
+ {"Refined Diesel",C(240,190,70),SH_FLUID,46,0},
+ {"Gasoline",C(250,214,110),SH_FLUID,62,0},
+ {"Black Dye",C(46,44,56),SH_DUST,18,0},
+ {"Toy",C(236,96,110),SH_BOX,170,12},
+ {"Insulated Wire",C(220,150,60),SH_COIL,60,5},
+ {"Electromagnet",C(120,140,214),SH_GEAR,420,18},
+ {"Dynamite",C(214,70,60),SH_ROD,330,15},
+ {"Plastic Bottle",C(190,214,236),SH_BOX,20,0},
+ {"Water Bottle",C(110,170,250),SH_BOX,55,6},
+ {"Fuel Bottle",C(250,200,70),SH_BOX,260,20},
 };
 
 int is_fluid(int i){ return ITEMS[i].shape==SH_FLUID; }
@@ -94,6 +107,7 @@ float toxicity(int i){
     case I_EXHAUST: return 1.0f;
     case I_H2S: case I_SO2: case I_SO3: case I_CHLORINE: return 1.2f;
     case I_NAPHTHA: case I_HEAVY_OIL: case I_CRUDE: case I_LIGHT_OIL: case I_DIESEL:
+    case I_HOT_CRUDE: case I_CRUDE_DIESEL: case I_POOR_DIESEL: case I_REF_DIESEL: case I_GASOLINE:
     case I_SULFURIC: case I_HCL: case I_LIQ_SULFUR: case I_BORIC: case I_BRINE: case I_LYE: return 0.7f;
     default: return 0; /* water, steam, hydrogen, oxygen are harmless */
   }
@@ -104,7 +118,8 @@ const char *KIND_NAMES[K_KINDS]={"DIG","MAKE","CHEM","POWER","NUKE","TRADE"};
 /* research node ids = index in RESEARCH[] */
 enum { R_COPPER, R_COAL, R_IRON, R_LAB2, R_POLE, R_WIND2, R_WOOD, R_GRIND, R_CRAFT, R_STEEL,
        R_SCRUB, R_STEAM, R_GEO, R_HDEPOT, R_OIL, R_PLASTIC, R_ALU, R_SILICON, R_DIESEL,
-       R_LIQUID, R_CHEM, R_SULFUR, R_COALPP, R_FILTER, R_PAPER, R_URANIUM, R_NUCLEAR };
+       R_LIQUID, R_CHEM, R_SULFUR, R_COALPP, R_FILTER, R_PAPER, R_URANIUM, R_NUCLEAR,
+       R_REFINE, R_FOUNDRY, R_ADV };
 
 const ResearchDef RESEARCH[] = {
  {"Copper Processing",120,-1,"Electric Furnace, Ingot Molder, Press, Roller"},
@@ -134,6 +149,9 @@ const ResearchDef RESEARCH[] = {
  {"Paper Making",6000,R_CHEM,"Paper Mill"},
  {"Uranium Processing",45000,R_SULFUR,"Uranium, centrifuge, fuel rods, boric acid",35},
  {"Nuclear Power",70000,R_URANIUM,"Reactor Core, Heat Exchanger, Modular Turbine, Control Room",35},
+ {"Crude Refining",30000,R_OIL,"Liquid Boiler, Crude Oil Separator, Diesel Refinery"},
+ {"Foundry",20000,R_STEEL,"Foundry: ore and Coke straight to ingots"},
+ {"Advanced Assembly",40000,R_PLASTIC,"Advanced Assembler and Bottling Plant"},
 };
 const int NRESEARCH = sizeof(RESEARCH)/sizeof(RESEARCH[0]);
 
@@ -195,6 +213,12 @@ const MachineDef MACHINES[B_COUNT] = {
  {"Modular Turbine",K_POWER,6,4,60000,0,1500,I_HP_STEAM,0.5f,0,R_NUCLEAR,C(106,150,180),"2 HP Steam/s into 1500k. Always draws steam."},
  {"Control Room",K_NUCLEAR,4,3,80000,5,0,0,0,0,R_NUCLEAR,C(90,96,128),"Powered and wired to a reactor, it SCRAMs at 80% heat."},
  {"Melted Core",K_NUCLEAR,6,6,0,0,0,0,0,0,R_NUCLEAR,C(70,66,54),"Radiation! Pipe in 100 Concrete Blocks to seal it."},
+ {"Liquid Boiler",K_CHEM,2,2,60000,12,0,0,0,1,R_REFINE,C(200,100,60),"Heats Crude Oil into Hot Crude Oil."},
+ {"Crude Oil Separator",K_CHEM,3,3,90000,18,0,0,0,3,R_REFINE,C(150,112,64),"Hot Crude: top Crude Diesel, bottom Gasoline."},
+ {"Diesel Refinery",K_CHEM,3,2,70000,11,0,0,0,2,R_REFINE,C(168,128,56),"Upgrades diesel one grade per pass. Leaves a little Residue."},
+ {"Foundry",K_FACTORY,3,3,55000,20,0,0,0,4,R_FOUNDRY,C(150,70,50),"Raw ore + Coke straight into ingots."},
+ {"Advanced Assembler",K_FACTORY,3,3,120000,25,0,0,0,0,R_ADV,C(70,100,170),"Electromagnets, dynamite and other late products."},
+ {"Bottling Plant",K_FACTORY,3,2,40000,8,0,0,0,0,R_ADV,C(110,170,200),"Molds Plastic Bottles from Pellets and fills them with water or refined diesel."},
 };
 
 #define R1(m,t,a,an,o,on) {m,t,{{a,an}},{{o,on}}}
@@ -278,6 +302,23 @@ const Recipe RECIPES[] = {
  R2(B_REACTOR,4,I_BORAX,2,I_SULFURIC,2,I_BORIC,4),
  {B_RCORE,40,{{I_FUEL_ROD,1},{I_DISTILLED,320}},{{I_HOT_WATER,320},{I_SPENT_ROD,1}}},
  {B_HEATEX,2,{{I_HOT_WATER,8},{I_DISTILLED,8}},{{I_HP_STEAM,8},{I_DISTILLED,8}}},
+ /* v3: crude refining, in the order the oil flows */
+ R1(B_LIQ_BOILER,2,I_CRUDE,8,I_HOT_CRUDE,8),
+ {B_CRUDE_SEP,2,{{I_HOT_CRUDE,8}},{{I_CRUDE_DIESEL,4},{I_GASOLINE,2}}},
+ {B_DIESEL_REF,3,{{I_CRUDE_DIESEL,5}},{{I_POOR_DIESEL,4},{I_RESIDUE,1}}},
+ {B_DIESEL_REF,3,{{I_POOR_DIESEL,4}},{{I_DIESEL,3},{I_RESIDUE,1}}},
+ {B_DIESEL_REF,3,{{I_DIESEL,4}},{{I_REF_DIESEL,3},{I_RESIDUE,1}}},
+ {B_DIESEL_REF,3,{{I_REF_DIESEL,4}},{{I_GASOLINE,3},{I_RESIDUE,1}}},
+ R2(B_FOUNDRY,4,I_RAW_COPPER,2,I_COKE,1,I_COPPER_INGOT,2),
+ R2(B_FOUNDRY,4,I_RAW_IRON,2,I_COKE,1,I_IRON_INGOT,2),
+ R1(B_GRINDER,4,I_COAL,2,I_BLACK_DYE,2),
+ R2(B_CRAFT,15,I_BLACK_DYE,2,I_PLANKS,4,I_TOY,1),
+ R2(B_CRAFT,8,I_RUBBER,1,I_COPPER_WIRE,6,I_INS_WIRE,4),
+ R2(B_ADV_CRAFT,12,I_INS_WIRE,4,I_STEEL_ROD,2,I_ELECTROMAGNET,1),
+ R2(B_ADV_CRAFT,10,I_GUNPOWDER,2,I_PAPER,2,I_DYNAMITE,2),
+ R1(B_BOTTLER,4,I_PELLETS,1,I_BOTTLE,2),
+ R2(B_BOTTLER,4,I_WATER,4,I_BOTTLE,4,I_WATER_BOTTLE,4),
+ R2(B_BOTTLER,4,I_REF_DIESEL,4,I_BOTTLE,4,I_FUEL_BOTTLE,4),
 };
 const int NRECIPES = sizeof(RECIPES)/sizeof(RECIPES[0]);
 

@@ -135,6 +135,8 @@ int tool_unlocked(int tool);
 /* ---- blueprints: copy a zone, paste it elsewhere ---- */
 typedef struct { int placed, skipped; } BpResult;
 int  bp_copy(int x0,int y0,int x1,int y1);   /* items captured, 0 = nothing */
+/* mass delete: everything fully inside the zone goes to storage. Returns machines + pipes removed */
+int  zone_erase(int x0,int y0,int x1,int y1,int *machines,int *pipes,int *skipped);
 int  bp_valid(void);
 void bp_size(int *w,int *h);
 void bp_counts(int *buildings,int *pipes);
@@ -169,6 +171,7 @@ int owned(int tool);
 
 int wire_find(int a, int b);
 int wire_limit(int type);
+float wire_reach(int type_a,int type_b); /* longest wire between two machine types, in tiles (centre to centre) */
 int wire_toggle(int a, int b); /* 1 added, 2 removed, 0 refused */
 int uses_power(int type);
 float power_cap(int type);
