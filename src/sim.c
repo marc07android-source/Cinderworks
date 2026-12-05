@@ -1,13 +1,18 @@
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "sim.h"
 
 World W;
 SimStats S;
 const int DX[4]={1,0,-1,0}, DY[4]={0,1,0,-1};
 
-static int net[MAXB];
+static int *net;                 /* union-find root per building */
+static uint8_t *netgen;          /* per root: does this network contain a generator */
+static float *fa,*fb,*fc,*fd,*fe,*flow;  /* per-building scratch and last-tick power flow */
+static int *tmpi;
+static int scratch_cap;
 static int net_dirty=1, order_dirty=1;
 static uint16_t order[MW*MH];
 static int norder;
@@ -85,6 +90,7 @@ float wind_factor(void){
 }
 int unlocked(int m){
   int r=MACHINES[m].research;
+  if(r==SANDBOX_ONLY) return W.mode==1;
   return r<0 || (W.researched>>r)&1;
 }
 int tool_unlocked(int t){ return t>=100 ? 1 : unlocked(t); }
@@ -94,24 +100,26 @@ int research_state(int n){
   return 0;
 }
 int research_buy(int n){
-  if(research_state(n)!=1 || W.rp<RESEARCH[n].cost) return 0;
-  if(RESEARCH[n].clean && W.pollution>=RESEARCH[n].clean) return 0;
-  W.rp-=RESEARCH[n].cost;
+  if(research_state(n)!=1 || (!W.mode && W.rp<RESEARCH[n].cost)) return 0;
+  if(RESEARCH[n].clean && W.pollution>=RESEARCH[n].clean && !W.mode) return 0;
+  if(!W.mode) W.rp-=RESEARCH[n].cost;
   W.researched|=1u<<n;
   return 1;
 }
 
-static const int LAND_W[LAND_LEVELS]={34,48,62,78,MW};
-static const int LAND_H[LAND_LEVELS]={22,34,48,64,MH};
-static const int LAND_COST[LAND_LEVELS]={0,2500,20000,150000,900000};
+static const int LAND_W[LAND_LEVELS]={34,48,62,78,96,128,164,210,MW};
+static const int LAND_H[LAND_LEVELS]={22,34,48,64,80,104,136,176,MH};
+static const int LAND_COST[LAND_LEVELS]={0,2500,20000,150000,900000,4000000,15000000,60000000,250000000};
 void land_rect(int l,int *x0,int *y0,int *x1,int *y1){
-  *x0=(MW-LAND_W[l])/2; *y0=(MH-LAND_H[l])/2;
+  /* levels up to 96x80 sit where they always did (centred in the old map); bigger ones grow right and down */
+  *x0=LAND_W[l]<=96?(96-LAND_W[l])/2:0; *y0=LAND_H[l]<=80?(80-LAND_H[l])/2:0;
   *x1=*x0+LAND_W[l]; *y1=*y0+LAND_H[l];
 }
 int land_cost(int l){ return l<LAND_LEVELS?LAND_COST[l]:0; }
 int land_buy(void){
-  if(W.land+1>=LAND_LEVELS || W.money<LAND_COST[W.land+1]) return 0;
-  W.money-=LAND_COST[++W.land];
+  if(W.land+1>=LAND_LEVELS || (!W.mode && W.money<LAND_COST[W.land+1])) return 0;
+  if(!W.mode) W.money-=LAND_COST[W.land+1];
+  W.land++;
   return 1;
 }
 int in_land(int x,int y){
@@ -123,13 +131,75 @@ void sim_relink(void){
   int t; for(t=0;t<B_COUNT;t++) split_face[t]=two_outputs(t);
   net_dirty=order_dirty=1; income_acc=income_t=0; memset(&S,0,sizeof(S)); S.crank=-1; }
 int PINS[MAXPIN], npins, pins_shown=1;
+/* ---- storage for buildings and wires ---- */
+static int scratch_alloc(int nb){
+  float *n[6]; int *ti; uint8_t *ng; int *nn; int k;
+  if(nb<DEF_MAXB) nb=DEF_MAXB;
+  if(nb==scratch_cap && net) return 1;
+  nn=realloc(net,sizeof(int)*nb); if(!nn) return 0; net=nn;
+  ng=realloc(netgen,nb); if(!ng) return 0; netgen=ng;
+  ti=realloc(tmpi,sizeof(int)*nb); if(!ti) return 0; tmpi=ti;
+  { float **dst[6]={&fa,&fb,&fc,&fd,&fe,&flow};
+    for(k=0;k<6;k++){ n[k]=realloc(*dst[k],sizeof(float)*nb); if(!n[k]) return 0; *dst[k]=n[k]; memset(n[k],0,sizeof(float)*nb); } }
+  scratch_cap=nb;
+  return 1;
+}
+int world_set_limits(int nb,int nw){
+  Building *b; Wire *w;
+  if(nb<DEF_MAXB) nb=DEF_MAXB;
+  if(nw<DEF_MAXW) nw=DEF_MAXW;
+  if(nb>ABS_MAXB) nb=ABS_MAXB;
+  if(nw>ABS_MAXW) nw=ABS_MAXW;
+  if(nb<W.bhi || nw<W.nwires) return 0;
+  if(nb==W.lim_b && nw==W.lim_w && W.b && W.wire) return 1;
+  b=realloc(W.b,sizeof(Building)*nb); if(!b) return 0;
+  W.b=b;
+  if(nb>W.lim_b) memset(W.b+W.lim_b,0,sizeof(Building)*(nb-W.lim_b));
+  w=realloc(W.wire,sizeof(Wire)*nw); if(!w) return 0;
+  W.wire=w;
+  if(nw>W.lim_w) memset(W.wire+W.lim_w,0,sizeof(Wire)*(nw-W.lim_w));
+  if(!W.lim_b){ memset(W.b,0,sizeof(Building)*nb); }
+  if(!W.lim_w){ memset(W.wire,0,sizeof(Wire)*nw); }
+  W.lim_b=nb; W.lim_w=nw;
+  if(!scratch_alloc(nb)) return 0;
+  net_dirty=1;
+  return 1;
+}
+void world_recount(void){
+  int i,u,v,w,h;
+  memset(W.bmap,0,sizeof(W.bmap));
+  W.bhi=0; W.bfree=W.lim_b;
+  for(i=0;i<W.lim_b;i++){
+    const Building *b=&W.b[i];
+    if(!b->type){ if(W.bfree==W.lim_b) W.bfree=i; continue; }
+    W.bhi=i+1;
+    footprint(b->type,b->rot,&w,&h);
+    for(v=0;v<h;v++) for(u=0;u<w;u++) if(b->y+v<MH && b->x+u<MW) W.bmap[b->y+v][b->x+u]=i+1;
+  }
+  if(W.bfree>W.bhi) W.bfree=W.bhi;
+  net_dirty=order_dirty=1;
+}
 void sim_new(void){
+  Building *ob=W.b; Wire *ow=W.wire; int olb=W.lim_b, olw=W.lim_w;
   npins=0; pins_shown=1;
   memset(&W,0,sizeof(W));
+  W.b=ob; W.wire=ow; W.lim_b=olb; W.lim_w=olw;
+  if(ob) memset(ob,0,sizeof(Building)*olb);
+  if(ow) memset(ow,0,sizeof(Wire)*olw);
+  if(!W.b || W.lim_b!=DEF_MAXB || W.lim_w!=DEF_MAXW){ W.lim_b=olb; W.lim_w=olw; world_set_limits(DEF_MAXB,DEF_MAXW); }
+  W.lim_off=DEF_OFFLINE_H; W.lim_rsp=100;
   W.money=1000; W.autowire=1; W.zoom=2;
-  W.cam_x=MW/2; W.cam_y=MH/2; W.time=10;
+  W.cam_x=48; W.cam_y=40; W.time=10;
   W.weather=WX_CLEAR; W.weather_left=120; W.rng=0x51f1a7u;
+  snprintf(W.name,sizeof(W.name),"World");
   sim_relink();
+}
+void sim_new_sandbox(void){
+  W.mode=1; W.money=SANDBOX_MONEY; W.rp=1e9f;
+  W.researched=(NRESEARCH>=32)?0xffffffffu:((1u<<NRESEARCH)-1);
+  W.land=LAND_LEVELS-1; W.goal=NGOALS;
+  W.cam_x=48; W.cam_y=40;
+  net_dirty=1;
 }
 
 /* ---------------------------------------------------------------- building */
@@ -167,6 +237,7 @@ int owned(int t){
 static int pay(int tool){
   int *inv = tool==T_PIPE?&W.inv_pipe : tool==T_JUNCTION?&W.inv_junction :
              tool==T_BRIDGE?&W.inv_bridge : &W.inv[tool];
+  if(W.mode) return 1;
   if(*inv>0){(*inv)--; return 1;}
   if(W.money<tool_cost(tool)) return 0;
   W.money-=tool_cost(tool);
@@ -201,7 +272,7 @@ static void wire_del(int i){
   net_dirty=1;
 }
 static int wire_add(int a,int b){
-  if(a==b||W.nwires>=MAXW) return 0;
+  if(a==b||W.nwires>=W.lim_w) return 0;
   if(W.b[a].nwire>=wire_limit(W.b[a].type)||W.b[b].nwire>=wire_limit(W.b[b].type)) return 0;
   if(bdist(a,b)>wire_range(a,b)||wire_find(a,b)>=0) return 0;
   W.wire[W.nwires].a=a; W.wire[W.nwires].b=b; W.nwires++;
@@ -218,24 +289,24 @@ int wire_toggle(int a,int b){
 static int root(int i){ while(net[i]!=i){ net[i]=net[net[i]]; i=net[i]; } return i; }
 static void build_nets(void){
   int i;
-  for(i=0;i<MAXB;i++) net[i]=i;
+  for(i=0;i<NB;i++) net[i]=i;
   for(i=0;i<W.nwires;i++){
     int a=root(W.wire[i].a), b=root(W.wire[i].b);
     if(a!=b) net[a]=b;
   }
-  for(i=0;i<MAXB;i++) net[i]=root(i);
+  for(i=0;i<NB;i++) net[i]=root(i);
+  memset(netgen,0,NB>0?NB:1);
+  for(i=0;i<NB;i++) if(W.b[i].type && MACHINES[W.b[i].type].kind==K_POWER && W.b[i].type!=B_POLE) netgen[net[i]]=1;
   net_dirty=0;
 }
 static int net_has_gen(int i){
-  int j;
   if(net_dirty) build_nets();
-  for(j=0;j<MAXB;j++) if(W.b[j].type && net[j]==net[i] && MACHINES[W.b[j].type].kind==K_POWER && W.b[j].type!=B_POLE) return 1;
-  return 0;
+  return netgen[net[i]];
 }
 /* nearest building within range with a free slot that passes the filter */
 static int nearest(int from,int filter){
   int j,best=-1; float bd=1e9f;
-  for(j=0;j<MAXB;j++){
+  for(j=0;j<NB;j++){
     float d; int t=W.b[j].type;
     if(!t||j==from||W.b[j].nwire>=wire_limit(t)) continue;
     if(filter==0 && t!=B_POLE) continue;
@@ -258,7 +329,7 @@ static void auto_wire(int i){
   if(MACHINES[t].kind==K_POWER){
     if(t!=B_POLE){ j=nearest(i,0); if(j>=0) wire_add(i,j); }
     /* pick up unwired machines around the new pole or generator */
-    for(k=0;k<MAXB;k++){
+    for(k=0;k<NB;k++){
       int bt=W.b[k].type;
       if(!bt||k==i||MACHINES[bt].kind==K_POWER||!uses_power(bt)||W.b[k].nwire) continue;
       if(t==B_POLE && bdist(i,k)>9) continue;
@@ -275,8 +346,11 @@ static void auto_wire(int i){
 int place_building(int type,int x,int y,int rot){
   int i,w,h,u,v;
   if(!unlocked(type)||!can_place(type,x,y,rot)) return -1;
-  for(i=0;i<MAXB && W.b[i].type;i++){}
-  if(i==MAXB||!pay(type)) return -1;
+  i=W.bfree; if(i<0) i=0;
+  while(i<W.lim_b && W.b[i].type) i++;
+  if(i>=W.lim_b||!pay(type)) return -1;
+  if(i>=W.bhi) W.bhi=i+1;
+  W.bfree=i+1; W.built_total++;
   memset(&W.b[i],0,sizeof(Building));
   W.b[i].type=type; W.b[i].rot=rot; W.b[i].x=x; W.b[i].y=y; W.b[i].recipe=-1;
   if(type==B_COAL_PLANT) W.b[i].fuel=22; /* starts charged */
@@ -304,8 +378,10 @@ void remove_at(int x,int y){
     for(k=W.nwires-1;k>=0;k--) if(W.wire[k].a==i||W.wire[k].b==i) wire_del(k);
     footprint(b->type,b->rot,&w,&h);
     for(v=0;v<h;v++) for(u=0;u<w;u++) W.bmap[b->y+v][b->x+u]=0;
-    W.inv[b->type]++;
+    if(!W.mode) W.inv[b->type]++;
     memset(b,0,sizeof(*b));
+    if(i<W.bfree) W.bfree=i;
+    while(W.bhi>0 && !W.b[W.bhi-1].type) W.bhi--;
     net_dirty=order_dirty=1;
   } else if(x>=0&&y>=0&&x<MW&&y<MH&&W.pipe[y][x].type){
     Pipe *p=&W.pipe[y][x];
@@ -346,7 +422,7 @@ static int free_slot(const Building *b,int item){
   return 0;
 }
 int any_side(int t){
-  return t==B_DEPOT||t==B_HUGE_DEPOT||t==B_LIQ_DEPOT||t==B_LAB2||t==B_RUIN||t==B_CHIMNEY;
+  return t==B_DEPOT||t==B_HUGE_DEPOT||t==B_LIQ_DEPOT||t==B_LAB2||t==B_RUIN||t==B_CHIMNEY||t==B_SB_VOID;
 }
 int has_input(int t){
   int r;
@@ -359,6 +435,7 @@ static int depot_cap(int t){ return t==B_DEPOT?150:(t==B_HUGE_DEPOT?600:300); }
 int can_accept(const Building *b,int item){
   const MachineDef *m=&MACHINES[b->type];
   int r,k,cap=0;
+  if(b->type==B_SB_VOID) return 1;
   if(is_depot(b->type)){
     if(item==I_SPENT_ROD||item==I_EXHAUST) return 0; /* nobody buys these */
     return is_fluid(item)==(b->type==B_LIQ_DEPOT) && b->cargo<depot_cap(b->type);
@@ -384,7 +461,9 @@ int can_accept(const Building *b,int item){
 }
 static void give(Building *b,int item){
   int k;
+  if(b->type==B_SB_VOID){ W.items_total+=0; return; }
   if(is_depot(b->type)){
+    W.items_total+=1;
     b->cargo++; b->cargo_value+=ITEMS[item].value; W.sold[item]++;
     if(W.hist_sold[W.hist_cur][item]<65535) W.hist_sold[W.hist_cur][item]++;
     return;
@@ -569,12 +648,13 @@ static int irradiated(const Building *b){
   return 0;
 }
 static void tick_power(void){
-  static float freec[MAXB], fuelc[MAXB], dem[MAXB], ffree[MAXB], ffuel[MAXB];
+  float *freec=fa, *fuelc=fb, *dem=fc, *ffree=fd, *ffuel=fe;
   int i;
   if(net_dirty) build_nets();
-  memset(freec,0,sizeof(freec)); memset(fuelc,0,sizeof(fuelc)); memset(dem,0,sizeof(dem));
+  memset(freec,0,sizeof(float)*(NB>0?NB:1)); memset(fuelc,0,sizeof(float)*(NB>0?NB:1)); memset(dem,0,sizeof(float)*(NB>0?NB:1));
+  memset(flow,0,sizeof(float)*(NB>0?NB:1));
   S.gen_cap=S.gen_used=S.demand=0;
-  for(i=0;i<MAXB;i++){
+  for(i=0;i<NB;i++){
     Building *b=&W.b[i]; const MachineDef *m;
     if(!b->type) continue;
     m=&MACHINES[b->type];
@@ -589,13 +669,13 @@ static void tick_power(void){
     }
   }
   /* free sources are used first, fuel only covers what is left */
-  for(i=0;i<MAXB;i++){
+  for(i=0;i<NB;i++){
     float d=dem[i];
     ffree[i]=freec[i]>0 ? (d<freec[i]?d/freec[i]:1) : 0;
     d-=freec[i]; if(d<0)d=0;
     ffuel[i]=fuelc[i]>0 ? (d<fuelc[i]?d/fuelc[i]:1) : 0;
   }
-  for(i=0;i<MAXB;i++){
+  for(i=0;i<NB;i++){
     Building *b=&W.b[i]; const MachineDef *m; int n;
     if(!b->type) continue;
     m=&MACHINES[b->type]; n=net[i];
@@ -606,7 +686,7 @@ static void tick_power(void){
         if(b->type==B_BIG_COAL && b->out[0].n>=30) b->status=ST_BLOCKED;
       }
       b->busy = b->status==ST_WORKING;
-      S.gen_used+=o*f;
+      S.gen_used+=o*f; flow[i]=o*f;
       /* Modular Turbines have a steam bypass: they always draw steam, even when
          nobody needs the power, so an idle grid can never stall the reactor loop */
       if(b->type==B_MTURBINE && o>0 && b->status!=ST_IRRADIATED){ f=1; b->busy=1; b->status=ST_WORKING; }
@@ -629,7 +709,7 @@ static void tick_power(void){
       if(want>max) want=max;
       if(want<=0) continue;
       share=dem[n]>0 ? (total<dem[n]?total/dem[n]:1) : 0;
-      b->power+=want*share;
+      b->power+=want*share; flow[i]=-want*share/TICK;
       S.demand+=m->power*(b->busy?1:0);
     }
   }
@@ -697,6 +777,15 @@ static void tick_machine(int i){
     b->progress=0; b->recipe=-1;
   }
 }
+/* sandbox: an endless supply of whatever item is chosen (stored in cargo) */
+static void tick_source(int i){
+  Building *b=&W.b[i]; int t, moved=0;
+  if(b->cargo<=0||b->cargo>=I_COUNT){ b->status=ST_NOINPUT; b->busy=0; return; }
+  if(b->out[0].item!=b->cargo) b->out[0].n=0;
+  b->out[0].item=b->cargo; if(b->out[0].n<8) b->out[0].n=8;
+  for(t=0;t<2 && b->out[0].n>0;t++){ if(!eject(i,0)) break; moved=1; }
+  b->status=moved?ST_WORKING:ST_BLOCKED; b->busy=moved; if(moved) b->anim+=TICK;
+}
 static void tick_depot(Building *b){
   float period=b->type==B_DEPOT?6.0f:(b->type==B_HUGE_DEPOT?4.0f:5.0f);
   int cap=depot_cap(b->type);
@@ -720,7 +809,7 @@ static void tick_depot(Building *b){
 int reactor_protected(int i){
   int j;
   if(net_dirty) build_nets();
-  for(j=0;j<MAXB;j++) if(W.b[j].type==B_CONTROL && net[j]==net[i] && W.b[j].busy) return 1;
+  for(j=0;j<NB;j++) if(W.b[j].type==B_CONTROL && net[j]==net[i] && W.b[j].busy) return 1;
   return 0;
 }
 int reactor_toggle(int i){
@@ -814,7 +903,7 @@ static void check_goals(void){
   if(W.goal>=NGOALS) return;
   g=&GOALS[W.goal];
   switch(g->type){
-    case G_PLACED: for(i=0;i<MAXB;i++) if(W.b[i].type==g->arg) n++; done=n>=g->amount; break;
+    case G_PLACED: for(i=0;i<NB;i++) if(W.b[i].type==g->arg) n++; done=n>=g->amount; break;
     case G_MONEY: done=W.earned>=g->amount; break;
     case G_SOLD: done=W.sold[g->arg]>=g->amount; break;
     case G_RESEARCH: done=(W.researched>>g->arg)&1; break;
@@ -831,18 +920,20 @@ void sim_tick(void){
   int i, n1=0, n2=0;
   float emit=0, scrub=0, mult=0, gross=0;
   Mods md;
-  W.time+=TICK;
+  W.time+=TICK; W.play_time+=TICK;
+  if(W.mode){ W.money=SANDBOX_MONEY; if(W.rp<1e9f) W.rp=1e9f; }
   tick_weather();
   /* melted cores first: they irradiate everything nearby */
   S.ruins=0;
-  for(i=0;i<MAXB;i++) if(W.b[i].type==B_RUIN){
+  for(i=0;i<NB;i++) if(W.b[i].type==B_RUIN){
     if(W.b[i].cargo>=CONCRETE_NEEDED){
       int u,v,fw,fh; footprint(B_RUIN,0,&fw,&fh); for(v=0;v<fh;v++) for(u=0;u<fw;u++) W.bmap[W.b[i].y+v][W.b[i].x+u]=0;
       memset(&W.b[i],0,sizeof(Building)); net_dirty=order_dirty=1;
+      if(i<W.bfree) W.bfree=i;
       alert("Core sealed. The site is safe again");
     } else if(S.ruins<16){ ruin_x[S.ruins]=center_x(&W.b[i]); ruin_y[S.ruins]=center_y(&W.b[i]); S.ruins++; }
   }
-  for(i=0;i<MAXB;i++) if(W.b[i].type){
+  for(i=0;i<NB;i++) if(W.b[i].type){
     if(S.ruins && irradiated(&W.b[i])) W.b[i].status=ST_IRRADIATED;
     else if(W.b[i].status==ST_IRRADIATED) W.b[i].status=ST_IDLE;
   }
@@ -850,7 +941,7 @@ void sim_tick(void){
   tick_pipes();
   memset(S.emit_by,0,sizeof(S.emit_by));
   S.hot_reactors=0;
-  for(i=0;i<MAXB;i++){
+  for(i=0;i<NB;i++){
     Building *b=&W.b[i]; const MachineDef *m; float p=0;
     if(!b->type) continue;
     m=&MACHINES[b->type];
@@ -864,7 +955,9 @@ void sim_tick(void){
       if(b->progress<=0){ b->busy=0; b->status=ST_NOINPUT; }
       else if(!draw_power(b)){ b->busy=0; b->status=ST_NOPOWER; }
       else { b->progress-=TICK; if(b->progress<0.002f)b->progress=0; n2++; mult+=ITEMS[b->recipe].rp; b->busy=1; b->status=ST_WORKING; b->anim+=TICK; }
-    } else if(b->type==B_SCRUBBER) tick_scrubber(i);
+    } else if(b->type==B_SB_SOURCE) tick_source(i);
+    else if(b->type==B_SB_VOID){ b->busy=1; b->status=ST_WORKING; b->anim+=TICK; }
+    else if(b->type==B_SCRUBBER) tick_scrubber(i);
     else if(b->type==B_CHIMNEY) tick_chimney(b);
     else if(b->type==B_RCORE) tick_reactor(i);
     else if(b->type==B_CONTROL){
@@ -885,7 +978,7 @@ void sim_tick(void){
     float rate=0, cap=200.0f*n1;
     if(n1) rate+=sqrtf((float)n1);
     if(n2){ rate+=2.0f*(mult/n2)*sqrtf((float)n2); cap+=2000.0f*mult; }
-    rate*=md.research;
+    rate*=md.research*(W.lim_rsp>0?W.lim_rsp*0.01f:1.0f);
     gross=rate;
     S.rp_cap=cap; S.labs=n1+n2;
     if(W.rp>=cap) rate*=0.02f;
@@ -913,7 +1006,8 @@ void sim_tick(void){
   }
   income_t+=TICK;
   if(income_t>=12){ S.income_rate=income_acc/income_t; income_acc=0; income_t=0; }
-  check_goals();
+  W.power_total+=(double)S.gen_used*TICK;
+  if(!W.mode) check_goals();
 }
 
 /* ---------------------------------------------------------------- offline */
@@ -927,8 +1021,8 @@ void sim_offline(double seconds,OfflineReport *r){
   if(seconds<0) seconds=0; /* the console clock was set back */
   r->away=seconds;
   if(seconds<OFFLINE_MIN) return; /* too short to count */
-  t=seconds>OFFLINE_MAX?OFFLINE_MAX:seconds;
-  r->counted=t;
+  { double mx=(W.lim_off>0?W.lim_off:DEF_OFFLINE_H)*3600.0; t=seconds>mx?mx:seconds; }
+  r->counted=t; W.offline_time+=t;
   n=W.hist_filled; if(n>HIST_N-1) n=HIST_N-1;
   window=n*HIST_LEN+W.hist_t;
   if(window<120) window=120; /* a few seconds of play must not set the rate */
@@ -979,7 +1073,12 @@ int pin_toggle(int recipe){
 /* ---------------------------------------------------------------- blueprints */
 typedef struct { uint8_t type, rot, x, y; } BpB;
 typedef struct { uint8_t x, y, type, dir; } BpP;
-static struct { int n, np, nw, w, h; BpB b[MAXB]; BpP p[MW*MH]; Wire wr[MAXW]; } BP;
+static struct { int n, np, nw, w, h, cb, cw; BpB *b; BpP p[MW*MH]; Wire *wr; } BP;
+static int bp_reserve(void){
+  if(BP.cb<W.bhi+1){ BpB *n=realloc(BP.b,sizeof(BpB)*(W.bhi+1)); if(!n) return 0; BP.b=n; BP.cb=W.bhi+1; }
+  if(BP.cw<W.nwires+1){ Wire *n=realloc(BP.wr,sizeof(Wire)*(W.nwires+1)); if(!n) return 0; BP.wr=n; BP.cw=W.nwires+1; }
+  return 1;
+}
 
 int zone_erase(int x0,int y0,int x1,int y1,int *nb,int *np,int *skipped){
   int i,x,y,t; *nb=*np=*skipped=0;
@@ -989,7 +1088,7 @@ int zone_erase(int x0,int y0,int x1,int y1,int *nb,int *np,int *skipped){
   if(y0<0) y0=0;
   if(x1>=MW) x1=MW-1;
   if(y1>=MH) y1=MH-1;
-  for(i=0;i<MAXB;i++){
+  for(i=0;i<NB;i++){
     const Building *b=&W.b[i]; int w,h;
     if(!b->type) continue;
     footprint(b->type,b->rot,&w,&h);
@@ -1009,7 +1108,7 @@ void bp_building(int i,int *type,int *rot,int *x,int *y){ *type=BP.b[i].type; *r
 void bp_pipe(int i,int *type,int *dir,int *x,int *y){ *type=BP.p[i].type; *dir=BP.p[i].dir; *x=BP.p[i].x; *y=BP.p[i].y; }
 
 int bp_copy(int x0,int y0,int x1,int y1){
-  static int map[MAXB]; int i,x,y,t;
+  int *map=tmpi; int i,x,y,t;
   if(x0>x1){t=x0;x0=x1;x1=t;}
   if(y0>y1){t=y0;y0=y1;y1=t;}
   if(x0<0) x0=0;
@@ -1017,7 +1116,8 @@ int bp_copy(int x0,int y0,int x1,int y1){
   if(x1>=MW) x1=MW-1;
   if(y1>=MH) y1=MH-1;
   BP.n=BP.np=BP.nw=0; BP.w=x1-x0+1; BP.h=y1-y0+1;
-  for(i=0;i<MAXB;i++){
+  if(!bp_reserve()) return 0;
+  for(i=0;i<NB;i++){
     const Building *b=&W.b[i]; int w,h; map[i]=-1;
     if(!b->type||b->type==B_RUIN) continue;
     footprint(b->type,b->rot,&w,&h);
@@ -1053,7 +1153,7 @@ double bp_cost(void){
   return c;
 }
 void bp_paste(int ox,int oy,BpResult *r){
-  static int made[MAXB]; int i, keep=W.autowire;
+  int *made=tmpi; int i, keep=W.autowire;
   r->placed=r->skipped=0;
   W.autowire=0; /* the copied wires are laid exactly as they were */
   for(i=0;i<BP.n;i++){
@@ -1073,4 +1173,40 @@ void bp_paste(int ox,int oy,BpResult *r){
   }
   W.autowire=keep;
   net_dirty=order_dirty=1;
+}
+
+/* ---------------------------------------------------------------- power flow through a pole */
+float flow_of(int i){ return (i>=0 && i<NB && flow)?flow[i]:0; }
+/* The network is shared, but it helps to see where the power travels. Spread out from the pole
+   along the wires (a tree, so loops are attributed to the nearer branch) and add up what each
+   branch produces (+) or consumes (-) beyond the pole. */
+int pole_flow(int pole,PoleLink *out,int max,float *in_total,float *out_total){
+  int n=0,i,k,head,tail,*off,*adj,*par,*ord; float *sub;
+  *in_total=*out_total=0;
+  if(pole<0||pole>=NB||!W.b[pole].type||!flow) return 0;
+  off=calloc(NB+2,sizeof(int)); adj=malloc(sizeof(int)*(2*(size_t)W.nwires+1));
+  par=malloc(sizeof(int)*(NB+1)); ord=malloc(sizeof(int)*(NB+1)); sub=calloc(NB+1,sizeof(float));
+  if(!off||!adj||!par||!ord||!sub){ free(off);free(adj);free(par);free(ord);free(sub); return 0; }
+  for(i=0;i<W.nwires;i++){ off[W.wire[i].a+1]++; off[W.wire[i].b+1]++; }
+  for(i=0;i<NB;i++) off[i+1]+=off[i];
+  { int *fill=malloc(sizeof(int)*(NB+1)); if(!fill){ free(off);free(adj);free(par);free(ord);free(sub); return 0; }
+    memcpy(fill,off,sizeof(int)*(NB+1));
+    for(i=0;i<W.nwires;i++){ adj[fill[W.wire[i].a]++]=W.wire[i].b; adj[fill[W.wire[i].b]++]=W.wire[i].a; }
+    free(fill); }
+  for(i=0;i<NB;i++) par[i]=-2;
+  head=tail=0; ord[tail++]=pole; par[pole]=-1;
+  while(head<tail){
+    int v=ord[head++];
+    for(k=off[v];k<off[v+1];k++){ int u=adj[k]; if(par[u]==-2){ par[u]=v; ord[tail++]=u; } }
+  }
+  for(i=tail-1;i>0;i--){ int v=ord[i]; sub[v]+=flow[v]; if(par[v]>=0) sub[par[v]]+=sub[v]; }
+  for(k=off[pole];k<off[pole+1];k++){
+    int u=adj[k]; float f;
+    if(par[u]!=pole) continue;
+    f=sub[u];
+    if(n<max){ out[n].other=u; out[n].type=W.b[u].type; out[n].kmf=f; n++; }
+    if(f>0) *in_total+=f; else *out_total-=f;
+  }
+  free(off);free(adj);free(par);free(ord);free(sub);
+  return n;
 }

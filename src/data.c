@@ -154,6 +154,14 @@ const ResearchDef RESEARCH[] = {
  {"Advanced Assembly",40000,R_PLASTIC,"Advanced Assembler and Bottling Plant"},
 };
 const int NRESEARCH = sizeof(RESEARCH)/sizeof(RESEARCH[0]);
+const char *RC_NAMES[RC_COUNT]={"All","Energy","Production","Chemistry","Utility"};
+const unsigned char RES_CAT[]={
+ /* COPPER */ RC_PRODUCTION, /* COAL */ RC_ENERGY, /* IRON */ RC_PRODUCTION, /* LAB2 */ RC_UTILITY, /* POLE */ RC_ENERGY,
+ /* WIND2 */ RC_ENERGY, /* WOOD */ RC_PRODUCTION, /* GRIND */ RC_PRODUCTION, /* CRAFT */ RC_PRODUCTION, /* STEEL */ RC_PRODUCTION,
+ /* SCRUB */ RC_UTILITY, /* STEAM */ RC_ENERGY, /* GEO */ RC_ENERGY, /* HDEPOT */ RC_UTILITY, /* OIL */ RC_CHEM,
+ /* PLASTIC */ RC_CHEM, /* ALU */ RC_PRODUCTION, /* SILICON */ RC_PRODUCTION, /* DIESEL */ RC_ENERGY,
+ /* LIQUID */ RC_UTILITY, /* CHEM */ RC_CHEM, /* SULFUR */ RC_CHEM, /* COALPP */ RC_ENERGY, /* FILTER */ RC_UTILITY,
+ /* PAPER */ RC_CHEM, /* URANIUM */ RC_ENERGY, /* NUCLEAR */ RC_ENERGY, /* REFINE */ RC_CHEM, /* FOUNDRY */ RC_PRODUCTION, /* ADV */ RC_PRODUCTION };
 
 const MachineDef MACHINES[B_COUNT] = {
  {"-",0,0,0,0,0,0,0,0,0,-1,0,""},
@@ -218,7 +226,9 @@ const MachineDef MACHINES[B_COUNT] = {
  {"Diesel Refinery",K_CHEM,3,2,70000,11,0,0,0,2,R_REFINE,C(168,128,56),"Upgrades diesel one grade per pass. Leaves a little Residue."},
  {"Foundry",K_FACTORY,3,3,55000,20,0,0,0,4,R_FOUNDRY,C(150,70,50),"Raw ore + Coke straight into ingots."},
  {"Advanced Assembler",K_FACTORY,3,3,120000,25,0,0,0,0,R_ADV,C(70,100,170),"Electromagnets, dynamite and other late products."},
- {"Bottling Plant",K_FACTORY,3,2,40000,8,0,0,0,0,R_ADV,C(110,170,200),"Molds Plastic Bottles from Pellets and fills them with water or refined diesel."},
+ {"Bottling Plant",K_FACTORY,3,2,40000,8,0,0,0,0,R_ADV,C(110,170,200),"Molds Plastic Bottles from Pellets and fills them with water or refined diesel."}, {"Infinite Power",K_POWER,2,2,0,0,1000000,0,0,0,SANDBOX_ONLY,C(255,214,90),"Sandbox: endless power for every machine wired to it."},
+ {"Infinite Source",K_EXTRACTOR,2,2,0,0,0,0,0,0,SANDBOX_ONLY,C(110,226,200),"Sandbox: endless supply of any item. Press X on it to choose which."},
+ {"Void",K_TRADE,2,2,0,0,0,0,0,0,SANDBOX_ONLY,C(70,44,96),"Sandbox: destroys whatever is fed into it. No sale."},
 };
 
 #define R1(m,t,a,an,o,on) {m,t,{{a,an}},{{o,on}}}

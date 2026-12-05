@@ -35,7 +35,8 @@ void gfx_init(void){
 }
 static void flush(void){ if(nv){ plat_draw(batch,nv,cur_add); nv=0; } }
 void gfx_flush(void){ flush(); }
-int gfx_low;
+int gfx_low, gfx_level, gfx_med;
+void gfx_set_level(int l){ if(l<0||l>2) l=0; gfx_level=l; gfx_low=l==2; gfx_med=l==1; }
 void gfx_begin(uint32_t clear){ nv=0; cur_add=0; plat_begin(clear); }
 void gfx_end(void){ flush(); plat_end(); }
 static void blend(int add){ if(add!=cur_add){ flush(); cur_add=add; } }
@@ -88,7 +89,7 @@ void ring(float cx,float cy,float r,float th,uint32_t c,int seg){
 }
 void glow(float cx,float cy,float r,uint32_t c){
   float u0=GLOW_X+0.5f,v0=GLOW_Y+0.5f,u1=GLOW_X+GLOW_S-0.5f,v1=GLOW_Y+GLOW_S-0.5f;
-  if(gfx_low||cx+r<0||cy+r<0||cx-r>SCR_W||cy-r>SCR_H) return;
+  if(gfx_low||gfx_med||cx+r<0||cy+r<0||cx-r>SCR_W||cy-r>SCR_H) return;
   blend(1);
   if(nv+6>BATCH) flush();
   vtx(cx-r,cy-r,u0,v0,c); vtx(cx+r,cy-r,u1,v0,c); vtx(cx+r,cy+r,u1,v1,c);

@@ -3,10 +3,19 @@
 #include <stdint.h>
 #include "data.h"
 
-#define MW 96
-#define MH 80
-#define MAXB 700
-#define MAXW 1500
+#define MW 256
+#define MH 256
+/* Buildings and wires live on the heap; the limits are world settings. Coordinates are bytes
+   and building numbers are 16-bit, which caps the absolute numbers below. */
+#define ABS_MAXB 50000
+#define ABS_MAXW 100000
+#define DEF_MAXB 700
+#define DEF_MAXW 1500
+#define DEF_OFFLINE_H 12
+#define MAXB DEF_MAXB      /* the default limit; tests size arrays with it */
+#define MAXW DEF_MAXW
+#define NB (W.bhi)         /* loop bound: one past the highest used building slot */
+#define SANDBOX_MONEY 1e12
 #define TICK (1.0f/30.0f)
 #define PIPE_SPEED 6.0f      /* tiles per second */
 #define PIPE_GAP 0.5f        /* 2 items per tile -> 12 items per second */
@@ -15,7 +24,7 @@
 #define BRIDGE_COST 10
 #define DAY_LEN 480.0f
 #define DAY_PART 0.667f
-#define LAND_LEVELS 5
+#define LAND_LEVELS 9
 
 enum { P_NONE, P_PIPE, P_JUNCTION, P_BRIDGE };
 enum { ST_IDLE, ST_WORKING, ST_NOPOWER, ST_BLOCKED, ST_NOINPUT,
@@ -86,9 +95,9 @@ typedef struct {
   int cam_x, cam_y, zoom;
   Pipe pipe[MH][MW];
   uint16_t bmap[MH][MW]; /* building index + 1 */
-  Building b[MAXB];
+  Building *b;                  /* lim_b slots, allocated by world_set_limits() */
   int nwires;
-  Wire wire[MAXW];
+  Wire *wire;                   /* lim_w slots */
   /* ---- v2 fields, after everything v1 had ---- */
   double saved_at;              /* wall clock, seconds */
   int weather;
@@ -101,6 +110,15 @@ typedef struct {
   uint16_t hist_sold[HIST_N][I_COUNT];
   int meltdowns;
   float last_target;            /* where pollution was heading */
+  /* ---- v4: worlds, sandbox, limits, statistics ---- */
+  int mode;                     /* 0 normal, 1 sandbox */
+  char name[24];
+  int lim_b, lim_w;             /* max machines / max wires */
+  int lim_off;                  /* offline gains cap, hours */
+  int lim_rsp;                  /* research speed, percent (0 = 100) */
+  int bhi, bfree;               /* highest used slot + 1, lowest maybe-free slot */
+  double play_time, offline_time, power_total, items_total;
+  int built_total;
 } World;
 
 /* values recomputed every tick, never saved */
@@ -124,6 +142,12 @@ extern SimStats S;
 extern const int DX[4], DY[4];
 
 void sim_new(void);
+int  world_set_limits(int machines,int wires);   /* 0 if refused (too small for what is built, or no memory) */
+void world_recount(void);                        /* after loading: bhi, bfree, map */
+void sim_new_sandbox(void);                      /* call after sim_new() */
+float flow_of(int building);                     /* kMF/s delivered (+ generated, - consumed) last tick */
+typedef struct { int other, type; float kmf; } PoleLink;
+int pole_flow(int pole,PoleLink *out,int max,float *in_total,float *out_total); /* branches of the pole's network */
 void sim_relink(void);   /* call after loading */
 void sim_tick(void);
 float sun_level(void);

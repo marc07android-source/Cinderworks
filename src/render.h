@@ -2,7 +2,10 @@
 #define RENDER_H
 #include <stdint.h>
 #include "sim.h"
-extern const int ZOOM_TILE[4];
+extern const int ZOOM_TILE[8];
+int zoom_tile(int z);   /* pixels per tile at zoom -4..3 */
+#define ZOOM_MIN (-4)
+#define ZOOM_MAX 3
 typedef struct {
   float cx, cy;     /* view centre in tiles */
   int tile;

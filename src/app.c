@@ -10,7 +10,8 @@
 #include "planner.h"
 #include <stdlib.h>
 
-enum { SC_TITLE, SC_PLAY, SC_BUILD, SC_INSPECT, SC_MENU, SC_RESEARCH, SC_BOOK, SC_CALC, SC_STATS, SC_HELP, SC_CONFIRM, SC_ENV, SC_OFFLINE, SC_PLAN };
+enum { SC_TITLE, SC_PLAY, SC_BUILD, SC_INSPECT, SC_MENU, SC_RESEARCH, SC_BOOK, SC_CALC, SC_STATS, SC_HELP, SC_CONFIRM, SC_ENV, SC_OFFLINE, SC_PLAN,
+       SC_WORLDS, SC_NEWWORLD, SC_NAME, SC_WSET, SC_ITEMPICK };
 
 #define C_TEXT RGB(226,224,236)
 #define C_DIM  RGB(140,136,162)
@@ -20,8 +21,13 @@ enum { SC_TITLE, SC_PLAY, SC_BUILD, SC_INSPECT, SC_MENU, SC_RESEARCH, SC_BOOK, S
 #define C_BLUE RGB(130,196,255)
 
 static int screen, quit_flag;
+static int del_slot=-1;
+static void time_str(char *dst,size_t n,double s);
+static void worlds_enter(void); static void wset_enter(void); static void ui2_input(float dt,const Pad *pad); static void ui2_draw(void);
+static void itempick_open(int b); static void draw_pole(const Building *b,int bi);
+
 static int has_save; /* cached: never poll the Memory Stick every frame */
-static char save_path[256];
+static char save_path[256], base_path[256];
 static unsigned prev_btn, pressed, held, released;
 static float rep_t[4], ax_acc_x, ax_acc_y, clock_s;
 static int dpad_step[4];
@@ -42,6 +48,8 @@ static int menu_sel, build_tab, build_sel, res_sel, help_page, title_sel, confir
 static int back_from_book, help_back;
 
 /* recipe book */
+static int bk_sort_i, bk_sort_m, res_cat, res_sort;
+static int bk_ord[256], bk_n, res_ord[96], res_n;
 static int bk_mode, bk_item=I_COAL, bk_machine=B_COAL_DRILL, bk_focus, bk_link, bk_scroll;
 #define NHIST 24
 static struct { int mode,item,machine; } hist[NHIST];
@@ -60,7 +68,9 @@ static void warn(const char *s){ say(s); toast_t=4.5f; toast_bad=1; }
 /* ---------------------------------------------------------------- helpers */
 static const char *money_str(double v){
   static char b[4][32]; static int k; char *s=b[k=(k+1)&3];
-  if(v<10000) snprintf(s,32,"$%.0f",v);
+  if(W.mode && v>=SANDBOX_MONEY*0.5) snprintf(s,32,"INFINITE");
+  else if(v>=1e12) snprintf(s,32,"$%.2fT",v/1e12);
+  else if(v<10000) snprintf(s,32,"$%.0f",v);
   else if(v<1e6) snprintf(s,32,"$%.1fk",v/1e3);
   else if(v<1e9) snprintf(s,32,"$%.2fM",v/1e6);
   else snprintf(s,32,"$%.2fB",v/1e9);
@@ -100,8 +110,24 @@ static int nav(int sel,int n){
 }
 /* settings that are not part of a factory (graphics level) */
 static char cfg_path[310];
-static void save_cfg(void){ FILE *f=fopen(cfg_path,"wb"); if(f){ fputc('C',f); fputc(gfx_low?1:0,f); fclose(f); } }
-static void load_cfg(void){ FILE *f=fopen(cfg_path,"rb"); if(f){ int a=fgetc(f), b=fgetc(f); if(a=='C'&&(b==0||b==1)) gfx_low=b; fclose(f); } }
+static int last_slot;
+static void save_cfg(void){ FILE *f=fopen(cfg_path,"wb"); if(f){ fputc('D',f); fputc(gfx_level,f); fputc(last_slot,f); fclose(f); } }
+static void load_cfg(void){ FILE *f=fopen(cfg_path,"rb"); if(f){ int a=fgetc(f), b=fgetc(f), c=fgetc(f);
+  if(a=='C'&&(b==0||b==1)) gfx_set_level(b?2:0);        /* old file: only high or low */
+  else if(a=='D'&&b>=0&&b<=2){ gfx_set_level(b); if(c>=0&&c<8) last_slot=c; }
+  fclose(f); } }
+#define NSLOTS 8
+static int cur_slot; static SaveInfo slot_info[NSLOTS];
+static void refresh_slots(void){
+  int i; char p[300]; has_save=0;
+  for(i=0;i<NSLOTS;i++){ slot_path(base_path,i,p,sizeof(p)); save_peek(p,&slot_info[i]); if(slot_info[i].exists) has_save=1; }
+}
+static void use_slot(int s){
+  int changed=s!=last_slot;
+  cur_slot=s; slot_path(base_path,s,save_path,sizeof(save_path)); last_slot=s;
+  if(changed) save_cfg();
+}
+static int first_free_slot(void){ int i; for(i=0;i<NSLOTS;i++) if(!slot_info[i].exists) return i; return -1; }
 static int do_save(void){
   int ok=save_game(save_path);
   if(ok) has_save=1;
@@ -110,10 +136,18 @@ static int do_save(void){
 }
 
 /* tool list for each build tab */
+#define TAB_SAND K_KINDS          /* only in sandbox worlds */
+#define TAB_TOOLS (K_KINDS+1)
+#define NTABS (K_KINDS+2)
+static int tab_step(int t,int d){ do t=(t+d+NTABS)%NTABS; while(t==TAB_SAND && !W.mode); return t; }
 static int tab_list(int tab,int *out){
   int n=0,m;
-  if(tab==K_KINDS){ out[n++]=T_PIPE; out[n++]=T_JUNCTION; out[n++]=T_BRIDGE; out[n++]=T_WIRE; out[n++]=T_COPY; out[n++]=T_PASTE; out[n++]=T_ERASE; return n; }
-  for(m=1;m<B_COUNT;m++) if(MACHINES[m].kind==tab && m!=B_RUIN) out[n++]=m;
+  if(tab==TAB_TOOLS){ out[n++]=T_PIPE; out[n++]=T_JUNCTION; out[n++]=T_BRIDGE; out[n++]=T_WIRE; out[n++]=T_COPY; out[n++]=T_PASTE; out[n++]=T_ERASE; return n; }
+  for(m=1;m<B_COUNT;m++){
+    int sb=MACHINES[m].research==SANDBOX_ONLY;
+    if(m==B_RUIN) continue;
+    if(tab==TAB_SAND ? sb : (!sb && MACHINES[m].kind==tab)) out[n++]=m;
+  }
   return n;
 }
 static const char *tool_name(int t){
@@ -136,6 +170,47 @@ static const char *tool_desc(int t){
   if(t==T_WIRE) return "Pick two machines to connect or disconnect them. A ring shows how far the wire can reach (MV Poles reach further). Power flows through everything wired together.";
   return t>0&&t<B_COUNT ? MACHINES[t].desc : "";
 }
+
+
+/* ---- list ordering: recipe book + research ---- */
+static const char *IS_NAMES[]={"Default","A-Z","Price high","Price low","Research use"};
+static const char *MS_NAMES[]={"Default","A-Z","Cost low","Cost high","Power use","Power made"};
+static const char *RS_NAMES[]={"Default","A-Z","Cost low","Cost high"};
+static float bk_key(int mode,int sort,int id){
+  if(!mode) switch(sort){ case 2: return -ITEMS[id].value; case 3: return ITEMS[id].value; case 4: return -ITEMS[id].rp; }
+  else switch(sort){ case 2: return (float)MACHINES[id].cost; case 3: return -(float)MACHINES[id].cost;
+                     case 4: return -MACHINES[id].power; case 5: return -MACHINES[id].gen; }
+  return 0;
+}
+static int bk_less(int mode,int sort,int a,int b){
+  if(sort==1){
+    int c=strcasecmp(mode?MACHINES[a].name:ITEMS[a].name, mode?MACHINES[b].name:ITEMS[b].name);
+    if(c) return c<0;
+  } else { float ka=bk_key(mode,sort,a), kb=bk_key(mode,sort,b); if(ka!=kb) return ka<kb; }
+  return a<b;
+}
+static int machine_in_book(int m){ return MACHINES[m].research!=SANDBOX_ONLY || W.mode==1; }
+static void bk_rebuild(void){
+  int n=0,i,j,id, cnt=bk_mode?B_COUNT:I_COUNT, sort=bk_mode?bk_sort_m:bk_sort_i;
+  for(id=1;id<cnt;id++){ if(bk_mode&&!machine_in_book(id)) continue;
+    for(i=n;i>0&&bk_less(bk_mode,sort,id,bk_ord[i-1]);i--) bk_ord[i]=bk_ord[i-1];
+    bk_ord[i]=id; n++; (void)j; }
+  bk_n=n;
+}
+static int bk_pos(int id){ int i; for(i=0;i<bk_n;i++) if(bk_ord[i]==id) return i; return -1; }
+static int res_less(int a,int b){
+  if(res_sort==1){ int c=strcasecmp(RESEARCH[a].name,RESEARCH[b].name); if(c) return c<0; }
+  else if(res_sort==2||res_sort==3){ int ca=RESEARCH[a].cost, cb=RESEARCH[b].cost; if(ca!=cb) return res_sort==2?ca<cb:ca>cb; }
+  return a<b;
+}
+static void res_rebuild(void){
+  int n=0,i,k;
+  for(k=0;k<NRESEARCH&&n<96;k++){ if(res_cat&&RES_CAT[k]!=res_cat) continue;
+    for(i=n;i>0&&res_less(k,res_ord[i-1]);i--) res_ord[i]=res_ord[i-1];
+    res_ord[i]=k; n++; }
+  res_n=n;
+}
+static int res_pos(int id){ int i; for(i=0;i<res_n;i++) if(res_ord[i]==id) return i; return -1; }
 
 /* ---------------------------------------------------------------- book model */
 static void book_push(void){
@@ -214,7 +289,7 @@ static void wire_click(void){
     case 2: say("Wire removed"); break;
     default:
       if(W.b[wire_from].nwire>=wire_limit(W.b[wire_from].type)||W.b[b].nwire>=wire_limit(W.b[b].type)) say("That machine has too many wires");
-      else if(W.nwires>=MAXW) say("Wire limit for the whole factory reached");
+      else if(W.nwires>=W.lim_w) say("Wire limit for the whole factory reached");
       else say("Too far away. The ring shows the reach");
   }
   wire_from=-1;
@@ -235,7 +310,8 @@ static void place_press(void){
   if(!can_place(tool,x,y,tool_rot)){ say(in_land(x,y)?"No room there":"Outside your plot. Buy land in the START menu"); return; }
   if(!affordable(tool)){ not_enough(tool); return; }
   { int nb=place_building(tool,x,y,tool_rot);
-    if(nb<0) say("Building limit reached");
+    if(nb<0) warn("Machine limit reached. Raise it in START > World Settings");
+    else if(tool==B_SB_SOURCE){ itempick_open(nb); }
     else if(tool==B_POLE||MACHINES[tool].kind==K_POWER){ rng_b=nb; rng_t=5.0f; } }
 }
 /* cursor moved by one tile while X is held with the pipe tool */
@@ -299,13 +375,13 @@ static void pick_here(void){
 int plat_pc=0;
 static float pcx=60,pcy=60;            /* free camera centre, in tiles (PC only) */
 static float pmx,pmy; static unsigned prev_keys;
-static int tile_px(void){ return ZOOM_TILE[W.zoom<0||W.zoom>3?2:W.zoom]; }
+static int tile_px(void){ return zoom_tile(W.zoom); }
 static void clamp_cam(void){ if(pcx<0)pcx=0; if(pcx>MW)pcx=MW; if(pcy<0)pcy=0; if(pcy>MH)pcy=MH; }
 static void snap_cam(void){ view.cx=pcx=W.cam_x+0.5f; view.cy=pcy=W.cam_y+0.5f; }
 /* zoom one step, keeping the tile under (mx,my) where it is */
 static void zoom_at(int dir,float mx,float my){
   int z=W.zoom+dir; float wx,wy;
-  if(z<0||z>3) return;
+  if(z<ZOOM_MIN||z>ZOOM_MAX) return;
   wx=(mx-SCR_W*0.5f)/tile_px()+pcx; wy=(my-SCR_H*0.5f)/tile_px()+pcy;
   W.zoom=z;
   pcx=wx-(mx-SCR_W*0.5f)/tile_px(); pcy=wy-(my-SCR_H*0.5f)/tile_px();
@@ -334,8 +410,8 @@ static void play_input(float dt,const Pad *pad){
     mx=my=0;                       /* WASD / arrows pan the view instead */
     if(pad->mouse_in) pc_aim(pad->mx,pad->my);
   } else if(held&BTN_L){
-    if(dpad_step[0] && W.zoom<3){ W.zoom++; }
-    if(dpad_step[1] && W.zoom>0){ W.zoom--; }
+    if(dpad_step[0] && W.zoom<ZOOM_MAX){ W.zoom++; }
+    if(dpad_step[1] && W.zoom>ZOOM_MIN){ W.zoom--; }
     if(held&(BTN_UP|BTN_DOWN|BTN_LEFT|BTN_RIGHT)) l_used=1;
     mx=my=0;
   }
@@ -393,8 +469,8 @@ static void play_input(float dt,const Pad *pad){
 }
 
 /* ---------------------------------------------------------------- menus input */
-static const char *MENU_ITEMS[]={"Resume","Recipe Book","Planner","Research","Pollution & Weather","Buy Land","Statistics","Auto-wire","Pinned Recipes","Graphics","How to Play","Save Game","Save & Quit to Title"};
-#define NMENU 13
+static const char *MENU_ITEMS[]={"Resume","Recipe Book","Planner","Research","Pollution & Weather","Buy Land","Statistics","World Settings","Auto-wire","Pinned Recipes","Graphics","How to Play","Save Game","Save & Quit to Title"};
+#define NMENU 14
 
 /* time passed while the game was closed or the PSP was asleep */
 static int apply_offline(double away){
@@ -405,20 +481,33 @@ static int apply_offline(double away){
   return 1;
 }
 static void continue_game(void){
-  int r=load_game(save_path);
+  int r;
+  if(!slot_info[cur_slot].exists){ int i; for(i=0;i<NSLOTS;i++) if(slot_info[i].exists){ use_slot(i); break; } }
+  r=load_game(save_path);
   if(!r){ say("That save could not be read"); return; }
   screen=SC_PLAY; tool=0; wire_from=-1; autosave_t=0; zone_set=0;
   snap_cam();
   last_wall=wall_clock();
-  if(r==2) say("Save from the first version upgraded");
+  if(r==2) say("Old save upgraded to the new format");
   else if(W.saved_at>0) apply_offline(last_wall-W.saved_at);
 }
 static int pl_sel;
 static void plan_enter(void);
 static void plan_input(float dt,const Pad *pad);
 static void draw_plan(void);
-static void new_game(void){ pl_clear(); sim_new(); tool=0; wire_from=-1; screen=SC_PLAY; help_page=0; help_back=SC_PLAY; screen=SC_HELP; snap_cam(); }
-static int title_count(void){ return has_save?3:2; }
+static void create_world(int slot,int mode,const char *name){
+  use_slot(slot);
+  pl_clear(); sim_new(); if(mode) sim_new_sandbox();
+  if(name&&name[0]) snprintf(W.name,sizeof(W.name),"%s",name); else snprintf(W.name,sizeof(W.name),"%s %d",mode?"Sandbox":"World",slot+1);
+  tool=0; wire_from=-1; zone_set=0; autosave_t=0; last_wall=wall_clock();
+  help_page=0; help_back=SC_PLAY; screen=SC_HELP; snap_cam();
+}
+static void new_game(void){
+  int s=first_free_slot();
+  if(s<0){ warn("All 8 world slots are used. Delete one under Worlds"); return; }
+  create_world(s,0,NULL);
+}
+static int title_count(void){ return has_save?4:3; }
 
 static void input_screen(float dt,const Pad *pad){
   switch(screen){
@@ -428,22 +517,30 @@ static void input_screen(float dt,const Pad *pad){
       if(pressed&(BTN_CROSS|BTN_START)){
         int c=has?title_sel:title_sel+1;
         if(c==0) continue_game();
-        else if(c==1){
-          if(has){ confirm_kind=0; screen=SC_CONFIRM; } else new_game();
-        } else { help_page=0; help_back=SC_TITLE; screen=SC_HELP; }
+        else if(c==1) new_game();
+        else if(c==2) worlds_enter();
+        else { help_page=0; help_back=SC_TITLE; screen=SC_HELP; }
       }
     } break;
     case SC_CONFIRM:
+      if(confirm_kind==2){
+        if(pressed&BTN_CROSS){
+          char p[300]; slot_path(base_path,del_slot,p,sizeof(p)); save_delete(p); refresh_slots();
+          if(cur_slot==del_slot){ int i; for(i=0;i<NSLOTS;i++) if(slot_info[i].exists){ use_slot(i); break; } }
+          screen=SC_WORLDS;
+        }
+        if(pressed&BTN_CIRCLE) screen=SC_WORLDS;
+        break;
+      }
       if(pressed&BTN_CROSS) new_game();
       if(pressed&BTN_CIRCLE) screen=SC_TITLE;
       break;
+    case SC_WORLDS: case SC_NEWWORLD: case SC_NAME: case SC_WSET: case SC_ITEMPICK: ui2_input(dt,pad); break;
     case SC_PLAY: play_input(dt,pad); break;
     case SC_BUILD: {
       int list[B_COUNT], n;
-      if(pressed&BTN_L){ build_tab=(build_tab+K_KINDS)%(K_KINDS+1); build_sel=0; }
-      if(pressed&BTN_R){ build_tab=(build_tab+1)%(K_KINDS+1); build_sel=0; }
-      if(dpad_step[2]){ build_tab=(build_tab+K_KINDS)%(K_KINDS+1); build_sel=0; }
-      if(dpad_step[3]){ build_tab=(build_tab+1)%(K_KINDS+1); build_sel=0; }
+      if((pressed&BTN_L)||dpad_step[2]){ build_tab=tab_step(build_tab,-1); build_sel=0; }
+      if((pressed&BTN_R)||dpad_step[3]){ build_tab=tab_step(build_tab,1); build_sel=0; }
       n=tab_list(build_tab,list);
       build_sel=nav(build_sel,n);
       if(pressed&BTN_CROSS){
@@ -458,6 +555,8 @@ static void input_screen(float dt,const Pad *pad){
     case SC_INSPECT: {
       Building *b=&W.b[inspect_b];
       if(!b->type || (pressed&BTN_CIRCLE)){ screen=SC_PLAY; break; }
+      if(b->type==B_SB_SOURCE && (pressed&BTN_CROSS)){ itempick_open(inspect_b); break; }
+      if(b->type==B_POLE){ if(pressed&(BTN_CROSS|BTN_SELECT)) screen=SC_PLAY; break; }
       if(pressed&(BTN_CROSS|BTN_SELECT)) book_open(1,b->type,SC_INSPECT);
       if(b->type==B_RCORE){
         if(pressed&BTN_TRIANGLE){
@@ -489,16 +588,23 @@ static void input_screen(float dt,const Pad *pad){
           else if(land_buy()) say("Plot expanded"); else say("Not enough money");
           break;
         case 6: screen=SC_STATS; break;
-        case 7: W.autowire=!W.autowire; break;
-        case 8: pins_shown=!pins_shown; say(pins_shown?"Pinned recipes shown":"Pinned recipes hidden"); break;
-        case 9: gfx_low=!gfx_low; save_cfg(); say(gfx_low?"Low graphics: faster on big factories":"High graphics"); break;
-        case 10: help_page=0; help_back=SC_MENU; screen=SC_HELP; break;
-        case 11: say(do_save()?"Game saved":"Save FAILED - check the Memory Stick"); break;
-        case 12: if(do_save()){ screen=SC_TITLE; title_sel=0; } else say("Save FAILED - not quitting"); break;
+        case 7: wset_enter(); break;
+        case 8: W.autowire=!W.autowire; break;
+        case 9: pins_shown=!pins_shown; say(pins_shown?"Pinned recipes shown":"Pinned recipes hidden"); break;
+        case 10: gfx_set_level((gfx_level+1)%3); save_cfg(); say(gfx_level==2?"Low graphics: flat blocks, fastest":gfx_level==1?"Medium graphics: machines, no animation":"High graphics"); break;
+        case 11: help_page=0; help_back=SC_MENU; screen=SC_HELP; break;
+        case 12: say(do_save()?"Game saved":"Save FAILED - check the Memory Stick"); break;
+        case 13: if(do_save()){ refresh_slots(); screen=SC_TITLE; title_sel=0; } else say("Save FAILED - not quitting"); break;
       }
       break;
     case SC_RESEARCH:
-      res_sel=nav(res_sel,NRESEARCH);
+      res_rebuild();
+      if(pressed&BTN_L) res_cat=(res_cat+RC_COUNT-1)%RC_COUNT;
+      if(pressed&BTN_R) res_cat=(res_cat+1)%RC_COUNT;
+      if(pressed&BTN_TRIANGLE) res_sort=(res_sort+1)%4;
+      if(pressed&(BTN_L|BTN_R|BTN_TRIANGLE)) res_rebuild();
+      if(res_n){ int p=res_pos(res_sel); if(p<0) p=0; res_sel=res_ord[nav(p,res_n)]; }
+      else { if(pressed&(BTN_CIRCLE)) screen=SC_MENU; break; }
       if(pressed&BTN_CROSS){
         int st=research_state(res_sel);
         if(st==2) say("Already researched");
@@ -511,14 +617,15 @@ static void input_screen(float dt,const Pad *pad){
       if(pressed&BTN_START) screen=SC_PLAY;
       break;
     case SC_BOOK: {
-      int n;
-      if(pressed&BTN_TRIANGLE){ bk_mode=!bk_mode; bk_scroll=0; bk_link=0; bk_focus=0; nhist=0; }
-      n = bk_mode ? B_COUNT-1 : I_COUNT-1; /* after the toggle: the two lists differ in length */
+      bk_rebuild();
+      if(pressed&(BTN_L|BTN_R)){ bk_mode=!bk_mode; bk_scroll=0; bk_link=0; bk_focus=0; nhist=0; bk_rebuild(); }
+      if(pressed&BTN_TRIANGLE){
+        if(bk_mode) bk_sort_m=(bk_sort_m+1)%6; else bk_sort_i=(bk_sort_i+1)%5;
+        bk_scroll=0; bk_rebuild();
+      }
       if(!bk_focus){
-        int *idp = bk_mode?&bk_machine:&bk_item, id=*idp, old=id;
-        id=1+nav(id-1,n);
-        if(dpad_step[2]||(pressed&BTN_L)) id=id>10?id-10:1;
-        if(pressed&BTN_R) id=id+10<=n?id+10:n;
+        int *idp = bk_mode?&bk_machine:&bk_item, id=*idp, old=id, p=bk_pos(id);
+        if(bk_n){ if(p<0) p=0; id=bk_ord[nav(p,bk_n)]; }
         *idp=id;
         if(id!=old){ bk_scroll=0; bk_link=0; }
         if((pressed&BTN_CROSS)||dpad_step[3]){ if(nlink) bk_focus=1; }
@@ -650,7 +757,7 @@ void app_input(const Pad *pad,float dt){
 }
 
 /* ---------------------------------------------------------------- tick */
-static int playing(void){ return screen!=SC_TITLE && screen!=SC_CONFIRM && !(screen==SC_HELP&&help_back==SC_TITLE); }
+static int playing(void){ return screen!=SC_TITLE && screen!=SC_CONFIRM && screen!=SC_WORLDS && screen!=SC_NEWWORLD && screen!=SC_NAME && !(screen==SC_HELP&&help_back==SC_TITLE); }
 static int playing_screen(void){ return playing(); }
 void app_tick(void){
   if(!playing()) return;
@@ -736,9 +843,10 @@ static void draw_hud(void){
   char b[96];
   float d=sun_level();
   int bi;
-  chip(3,3,70,"MONEY",money_str(W.money),C_GOOD);
-  snprintf(b,sizeof(b),"%.0f  +%.1f/s",W.rp,S.rp_rate);
-  chip(76,3,112,S.labs&&W.rp>=S.rp_cap?"RESEARCH (CAPPED)":"RESEARCH",b,S.labs&&W.rp>=S.rp_cap?C_BAD:C_BLUE);
+  chip(3,3,70,W.mode?"SANDBOX":"MONEY",money_str(W.money),W.mode?RGB(110,200,255):C_GOOD);
+  if(W.mode) snprintf(b,sizeof(b),"all unlocked");
+  else snprintf(b,sizeof(b),"%.0f  +%.1f/s",W.rp,S.rp_rate);
+  chip(76,3,112,!W.mode&&S.labs&&W.rp>=S.rp_cap?"RESEARCH (CAPPED)":"RESEARCH",b,!W.mode&&S.labs&&W.rp>=S.rp_cap?C_BAD:C_BLUE);
   snprintf(b,sizeof(b),"%.0f / %.0f kMF",S.demand,S.gen_cap);
   chip(191,3,110,"POWER USE / MAX",b,S.demand>S.gen_cap+0.5f?C_BAD:RGB(255,222,110));
   snprintf(b,sizeof(b),"%.1f%%",W.pollution);
@@ -800,12 +908,16 @@ static void draw_hud(void){
 
 /* ---------------------------------------------------------------- screens */
 static void draw_build(void){
-  static const char *TABS[]={"DIG","MAKE","CHEM","POWER","NUKE","TRADE","PIPES"};
+  static const char *TABS[]={"DIG","MAKE","CHEM","POWER","NUKE","TRADE","SAND","PIPES"};
   int list[B_COUNT], n=tab_list(build_tab,list), i, first, t;
   panel(8,26,464,232);
-  for(i=0;i<=K_KINDS;i++){
-    if(i==build_tab) { vgrad(16+i*64,30,62,14,RGB(150,92,52),RGB(86,50,38)); }
-    text_c(47+i*64,33,i==build_tab?RGB(255,240,220):C_DIM,TABS[i]);
+  { int slot=0, nt=W.mode?NTABS:NTABS-1, tw=448/nt;
+    for(i=0;i<NTABS;i++){
+      if(i==TAB_SAND && !W.mode) continue;
+      if(i==build_tab) vgrad(16+slot*tw,30,tw-2,14,RGB(150,92,52),RGB(86,50,38));
+      text_c(16+slot*tw+tw/2-1,33,i==build_tab?RGB(255,240,220):C_DIM,TABS[i]);
+      slot++;
+    }
   }
   first=build_sel-4; if(first>n-9) first=n-9; if(first<0) first=0;
   for(i=first;i<n && i<first+9;i++){
@@ -817,7 +929,7 @@ static void draw_build(void){
     text(44,y+3,un?C_TEXT:C_DIM,tool_name(m));
     if(!un) text(44,y+13,C_BAD,"locked");
     else if(owned(m)>0) textf(44,y+13,C_GOOD,"%d in storage",owned(m));
-    else if(m>=T_WIRE) text(44,y+13,C_DIM,"free");
+    else if(m>=T_WIRE || W.mode) text(44,y+13,C_DIM,"free");
     else textf(44,y+13,affordable(m)?C_DIM:C_BAD,"$%d",tool_cost(m));
   }
   if(first>0) text(218,50,C_ACC,"^");
@@ -833,7 +945,7 @@ static void draw_build(void){
     if(m->gen>0){ textf(298,y,C_GOOD,"makes %s kMF/s",num(m->gen)); y+=10; }
     if(m->pollution){ textf(298,y,m->pollution>0?C_BAD:C_GOOD,"pollution %+g%%",m->pollution); }
     y=106; y+=10*text_wrap(242,y,224,C_TEXT,m->desc)+5;
-    if(!unlocked(t)){ textf(242,y,C_BAD,"Needs: %s",RESEARCH[m->research].name); y+=10; textf(242,y,C_DIM,"(%d RP)",RESEARCH[m->research].cost); y+=14; }
+    if(!unlocked(t) && m->research>=0){ textf(242,y,C_BAD,"Needs: %s",RESEARCH[m->research].name); y+=10; textf(242,y,C_DIM,"(%d RP)",RESEARCH[m->research].cost); y+=14; }
     for(r=0;r<NRECIPES && y<228;r++) if(RECIPES[r].machine==t && shown<5){
       const Recipe *rc=&RECIPES[r]; float x=242; int k, first_in=1;
       for(k=0;k<3;k++) if(rc->in[k].item){ if(!first_in){ text(x,y+2,C_DIM,"+"); x+=8; } textf(x,y+2,C_TEXT,"%d",rc->in[k].n); x+=(rc->in[k].n>99?19:rc->in[k].n>9?13:7); draw_item(rc->in[k].item,x+5,y+5,4.5f); x+=13; first_in=0; }
@@ -882,6 +994,13 @@ static void draw_inspect(void){
   text_wrap(146,52,246,C_DIM,m->desc);
   y=96;
   if(b->type==B_RCORE){ draw_reactor(b); return; }
+  if(b->type==B_POLE){ draw_pole(b,inspect_b); return; }
+  if(b->type==B_SB_SOURCE){
+    textf(92,y,status_color(b),"Status: %s",status_str(b)); y+=14;
+    if(b->cargo>0 && b->cargo<I_COUNT){ draw_item(b->cargo,97,y+3,6); textf(110,y,C_GOOD,"Supplying: %s, endlessly",ITEMS[b->cargo].name); }
+    else text(92,y,C_BAD,"No item chosen yet");
+    hintbar("X choose item   SELECT recipes   O close"); return;
+  }
   if(b->type==B_RUIN){
     textf(92,y,C_BAD,"Concrete delivered: %d / %d",b->cargo,CONCRETE_NEEDED); y+=12;
     bar(92,y,296,(float)b->cargo/CONCRETE_NEEDED,RGB(130,130,120),RGB(220,220,200)); y+=18;
@@ -923,33 +1042,38 @@ static void draw_menu(void){
   panel(140,26,200,228);
   text2(216,32,C_ACC,2,"MENU");
   for(i=0;i<NMENU;i++){
-    float y=48+i*15.2f;
+    float y=46+i*14.2f;
     if(i==menu_sel) row_hl(148,y-3,184,15);
     text(158,y+1,i==menu_sel?RGB(255,244,228):C_TEXT,MENU_ITEMS[i]);
     if(i==5){ if(W.land+1<LAND_LEVELS) text_r(326,y+1,W.money>=land_cost(W.land+1)?C_GOOD:C_DIM,money_str(land_cost(W.land+1))); else text_r(326,y+1,C_DIM,"max"); }
-    if(i==7) text_r(326,y+1,W.autowire?C_GOOD:C_DIM,W.autowire?"ON":"OFF");
-    if(i==9) text_r(326,y+1,gfx_low?C_ACC:C_GOOD,gfx_low?"LOW":"HIGH");
-    if(i==8){ char b[16]; snprintf(b,sizeof(b),"%d %s",npins,pins_shown?"SHOWN":"HIDDEN"); text_r(326,y+1,pins_shown?C_GOOD:C_DIM,b); }
+    if(i==8) text_r(326,y+1,W.autowire?C_GOOD:C_DIM,W.autowire?"ON":"OFF");
+    if(i==10) text_r(326,y+1,gfx_level==2?C_ACC:gfx_level==1?C_BLUE:C_GOOD,gfx_level==2?"LOW":gfx_level==1?"MEDIUM":"HIGH");
+    if(i==9){ char b[16]; snprintf(b,sizeof(b),"%d %s",npins,pins_shown?"SHOWN":"HIDDEN"); text_r(326,y+1,pins_shown?C_GOOD:C_DIM,b); }
   }
   hintbar("X select   O back");
 }
 
 static void draw_research(void){
-  int i, first=res_sel-5, st;
-  if(first>NRESEARCH-11) first=NRESEARCH-11;
-  if(first<0) first=0;
+  int i, first, st, p;
+  res_rebuild();
+  p=res_pos(res_sel); if(p<0&&res_n){ res_sel=res_ord[0]; p=0; }
+  first=p-5; if(first>res_n-11) first=res_n-11; if(first<0) first=0;
   titlebar("RESEARCH");
   textf(150,4,C_BLUE,"%.0f RP   +%.1f/s   soft cap %.0f",W.rp,S.rp_rate,S.rp_cap);
   text(150,13,C_DIM,"Past the cap, stations barely earn. Add more.");
-  panel(6,28,248,228);
-  for(i=first;i<NRESEARCH&&i<first+11;i++){
-    float y=33+(i-first)*20;
-    st=research_state(i);
-    if(i==res_sel) row_hl(10,y,240,19);
+  vgrad(6,25,120,13,RGB(150,92,52),RGB(86,50,38)); textf(10,28,C_TEXT,"< %s >",RC_NAMES[res_cat]);
+  vgrad(130,25,124,13,RGB(40,34,58),RGB(28,24,42)); textf(134,28,C_DIM,"Sort: %s",RS_NAMES[res_sort]);
+  panel(6,41,248,215);
+  for(i=first;i<res_n&&i<first+10;i++){
+    int id=res_ord[i];
+    float y=45+(i-first)*20;
+    st=research_state(id);
+    if(id==res_sel) row_hl(10,y,240,19);
     disc(20,y+9,4,st==2?C_GOOD:st==1?C_ACC:RGB(80,76,100),st==2?RGB(40,140,90):st==1?RGB(150,90,40):RGB(50,46,68),10);
-    text(30,y+6,st==0?C_DIM:C_TEXT,RESEARCH[i].name);
-    if(st==2) text_r(246,y+6,C_GOOD,"done"); else { char b[24]; snprintf(b,24,"%d",RESEARCH[i].cost); text_r(246,y+6,st==1&&W.rp>=RESEARCH[i].cost?C_GOOD:C_DIM,b); }
+    text(30,y+6,st==0?C_DIM:C_TEXT,RESEARCH[id].name);
+    if(st==2) text_r(246,y+6,C_GOOD,"done"); else { char b[24]; snprintf(b,24,"%d",RESEARCH[id].cost); text_r(246,y+6,st==1&&W.rp>=RESEARCH[id].cost?C_GOOD:C_DIM,b); }
   }
+  if(!res_n) text(20,60,C_DIM,"Nothing in this filter.");
   panel(260,28,214,228);
   {
     const ResearchDef *r=&RESEARCH[res_sel]; int y=36, m, shown=0;
@@ -969,7 +1093,7 @@ static void draw_research(void){
     y+=4;
     for(m=1;m<B_COUNT&&shown<6&&y<236;m++) if(MACHINES[m].research==res_sel){ draw_icon(m,268,y,18,clock_s); text(292,y+5,C_TEXT,MACHINES[m].name); y+=21; shown++; }
   }
-  hintbar("UP/DOWN browse   X research   O back   START resume");
+  hintbar("UP/DOWN browse   L/R filter   TRI sort   X research   O back");
 }
 
 /* ---- recipe book ---- */
@@ -1017,15 +1141,16 @@ static int recipe_card(int x,int y,int w,const Recipe *rc,int go){
   return y-y0+10;
 }
 static void draw_book(void){
-  int n=bk_mode?B_COUNT-1:I_COUNT-1, sel=bk_mode?bk_machine:bk_item, i, first, y, r, k;
+  int n, sel=bk_mode?bk_machine:bk_item, i, first, y, r, k, p;
+  bk_rebuild(); n=bk_n; p=bk_pos(sel); if(p<0) p=0;
   titlebar("RECIPE BOOK");
   vgrad(168,4,80,15,!bk_mode?RGB(150,92,52):RGB(40,34,58),!bk_mode?RGB(86,50,38):RGB(28,24,42));
   vgrad(250,4,80,15,bk_mode?RGB(150,92,52):RGB(40,34,58),bk_mode?RGB(86,50,38):RGB(28,24,42));
-  text_c(208,8,C_TEXT,"ITEMS"); text_c(290,8,C_TEXT,"MACHINES"); text(340,8,C_DIM,"TRIANGLE");
+  text_c(208,8,C_TEXT,"ITEMS"); text_c(290,8,C_TEXT,"MACHINES"); textf(340,8,C_DIM,"L/R tab   TRI: %s",bk_mode?MS_NAMES[bk_sort_m]:IS_NAMES[bk_sort_i]);
   panel(4,26,138,232);
-  first=sel-1-9; if(first>n-19) first=n-19; if(first<0) first=0;
+  first=p-9; if(first>n-19) first=n-19; if(first<0) first=0;
   for(i=first;i<n&&i<first+19;i++){
-    int id=i+1; float yy=31+(i-first)*11.7f;
+    int id=bk_ord[i]; float yy=31+(i-first)*11.7f;
     if(id==sel){ if(bk_focus) rect(7,yy-2,132,12,RGBA(150,130,190,60)); else row_hl(7,yy-2,132,12); }
     if(bk_mode){ rect(10,yy,7,7,MACHINES[id].color); text(20,yy,unlocked(id)?C_TEXT:C_DIM,MACHINES[id].name); }
     else { draw_item(id,14,yy+3,4); text(23,yy,C_TEXT,ITEMS[id].name); }
@@ -1120,7 +1245,7 @@ static void draw_book(void){
     rect(471,32,2,220,RGB(40,34,58)); rect(471,32+p*(220-h),2,h,C_ACC);
   }
   hintbar(bk_focus?"UP/DOWN links  X follow  O back  SELECT pin  SQUARE ratio  START close":
-                   "UP/DOWN pick  L/R skip  X open  SELECT pin  SQUARE ratio  O close");
+                   "UP/DOWN pick  L/R items/machines  TRI sort  X open  SELECT pin  O close");
 }
 
 static void draw_calc(void){
@@ -1167,31 +1292,42 @@ static void draw_calc(void){
 }
 
 static void draw_stats(void){
-  int i,y=60,shown=0, used[I_COUNT]={0}, nb=0;
+  int i,y=56,shown=0, used[I_COUNT]={0}, nb=0; char t1[32],t2[32],t3[32];
   titlebar("STATISTICS");
   panel(8,30,226,224); panel(240,30,232,224);
-  text(18,38,C_ACC,"FACTORY");
-  for(i=0;i<MAXB;i++) if(W.b[i].type) nb++;
-  textf(18,y,C_GOOD,"Money         %s",money_str(W.money)); y+=13;
-  textf(18,y,C_GOOD,"Total earned  %s",money_str(W.earned)); y+=13;
-  textf(18,y,C_TEXT,"Buildings     %d / %d",nb,MAXB); y+=13;
-  textf(18,y,C_TEXT,"Wires         %d",W.nwires); y+=13;
-  textf(18,y,C_BLUE,"Research      %.0f RP",W.rp); y+=13;
-  textf(18,y,C_BLUE,"Stations      %d (cap %.0f)",S.labs,S.rp_cap); y+=13;
-  textf(18,y,C_TEXT,"Pollution     %.1f%% > %.0f%%",W.pollution,S.pollution_target); y+=13;
-  textf(18,y,C_TEXT,"Sale prices   %.1f%%",100-0.5f*W.pollution); y+=13;
-  textf(18,y,C_TEXT,"Play time     %d min",(int)(W.time/60)); y+=13;
-  textf(18,y,C_TEXT,"Goals         %d / %d",W.goal,NGOALS);
+  text(18,38,C_ACC,W.mode?"FACTORY  (sandbox)":"FACTORY");
+  for(i=0;i<NB;i++) if(W.b[i].type) nb++;
+  if(W.mode) text(18,y,C_GOOD,"Money         infinite"); else textf(18,y,C_GOOD,"Money         %s",money_str(W.money)); y+=12;
+  textf(18,y,C_GOOD,"Total earned  %s",money_str(W.earned)); y+=12;
+  textf(18,y,C_TEXT,"Machines      %d / %d",nb,W.lim_b); y+=12;
+  textf(18,y,C_TEXT,"Wires         %d / %d",W.nwires,W.lim_w); y+=12;
+  textf(18,y,C_BLUE,"Research      %.0f RP",W.mode?0.0f:W.rp); y+=12;
+  textf(18,y,C_BLUE,"Stations      %d (cap %.0f)",S.labs,S.rp_cap); y+=12;
+  textf(18,y,C_TEXT,"Pollution     %.1f%% > %.0f%%",W.pollution,S.pollution_target); y+=12;
+  textf(18,y,C_TEXT,"Sale prices   %.1f%%",100-0.5f*W.pollution); y+=12;
+  textf(18,y,C_TEXT,"Goals         %d / %d",W.mode?NGOALS:W.goal,NGOALS); y+=16;
+  time_str(t1,sizeof(t1),W.play_time+W.offline_time); time_str(t2,sizeof(t2),W.play_time); time_str(t3,sizeof(t3),W.offline_time);
+  text(18,y,C_ACC,"TIME"); y+=12;
+  textf(18,y,C_TEXT,"Total in-game %s",t1); y+=12;
+  textf(18,y,C_DIM,"  playing     %s",t2); y+=12;
+  textf(18,y,C_DIM,"  while away  %s",t3);
   text(250,38,C_ACC,"MOST SOLD");
-  y=56;
-  while(shown<14){
+  y=52;
+  while(shown<8){
     int best=0,bi=0; for(i=1;i<I_COUNT;i++) if(!used[i]&&W.sold[i]>best){best=W.sold[i];bi=i;}
     if(!bi) break;
     used[bi]=1; draw_item(bi,255,y+3,5); text(266,y,C_TEXT,ITEMS[bi].name);
     { char b[24]; snprintf(b,24,"%d",best); text_r(462,y,C_GOOD,b); }
-    y+=13; shown++;
+    y+=12; shown++;
   }
-  if(!shown) text(250,56,C_DIM,"Nothing sold yet.");
+  if(!shown) text(250,52,C_DIM,"Nothing sold yet.");
+  y=156;
+  text(250,y,C_ACC,"LIFETIME"); y+=13;
+  textf(250,y,C_TEXT,"Items sold     %.0f",W.items_total); y+=12;
+  textf(250,y,C_TEXT,"Machines built %d",W.built_total); y+=12;
+  textf(250,y,C_TEXT,"Power made     %s kMF",num((float)(W.power_total)));  y+=12;
+  textf(250,y,C_TEXT,"Meltdowns      %d",W.meltdowns); y+=12;
+  textf(250,y,C_TEXT,"Land owned     %d / %d",W.land+1,LAND_LEVELS);
   hintbar("O back");
 }
 
@@ -1387,16 +1523,21 @@ static void draw_title(void){
   hgrad(100,56,140,1,RGBA(255,170,90,0),RGBA(255,170,90,220)); hgrad(240,56,140,1,RGBA(255,170,90,220),RGBA(255,170,90,0));
   text_c(240,62,RGB(214,180,190),"an Industrialist-style factory game");
   {
-    const char *o[3]; int n=0;
+    const char *o[4]; int n=0;
     if(has) o[n++]="Continue";
-    o[n++]="New Game"; o[n++]="How to Play";
+    o[n++]="New Game"; o[n++]="Worlds"; o[n++]="How to Play";
     panel(176,86,128,n*18+12);
     for(i=0;i<n;i++){ if(i==title_sel) row_hl(182,91+i*18,116,16); text_c(240,95+i*18,i==title_sel?RGB(255,244,228):C_DIM,o[i]); }
+    if(has && slot_info[cur_slot].exists && slot_info[cur_slot].valid){
+      char b[64]; snprintf(b,sizeof(b),"%s  [%s]",slot_info[cur_slot].name,slot_info[cur_slot].mode?"SANDBOX":"NORMAL");
+      text_c(240,86+n*18+18,slot_info[cur_slot].mode?RGB(110,200,255):C_DIM,b);
+    }
   }
   vgrad(0,SCR_H-30,SCR_W,30,RGBA(0,0,0,0),RGBA(0,0,0,160));
 }
 
 #include "planner_ui.inc"
+#include "worlds_ui.inc"
 
 /* ---- wire reach rings ---- */
 static void reach_ring(float cx,float cy,float r,float th,uint32_t c,int dashed){
@@ -1424,7 +1565,7 @@ static void draw_reach(float tcx,float tcy,int type,float strength,int mark_targ
   }
   if(mark_targets){
     int j;
-    for(j=0;j<MAXB;j++){
+    for(j=0;j<NB;j++){
       const Building *o=&W.b[j]; int w,h; float ox,oy,d;
       if(!o->type||j==self||!uses_power(o->type)) continue;
       footprint(o->type,o->rot,&w,&h); ox=o->x+w*0.5f; oy=o->y+h*0.5f;
@@ -1447,7 +1588,7 @@ void app_draw(float dt){
   clock_s+=dt;
   if(toast_t>0) toast_t-=dt;
   if(rng_t>0) rng_t-=dt;
-  view.tile=ZOOM_TILE[W.zoom<0||W.zoom>3?2:W.zoom];
+  view.tile=zoom_tile(W.zoom);
   {
     float tx=W.cam_x+0.5f, ty=W.cam_y+0.5f, k=dt*14; if(k>1) k=1;
     if(plat_pc){ view.cx=pcx; view.cy=pcy; }
@@ -1457,15 +1598,25 @@ void app_draw(float dt){
     }
   }
   gfx_begin(RGB(14,12,22));
-  if(screen==SC_TITLE||screen==SC_CONFIRM||(screen==SC_HELP&&help_back==SC_TITLE)){
+  if(screen==SC_TITLE||screen==SC_CONFIRM||screen==SC_WORLDS||screen==SC_NEWWORLD||screen==SC_NAME||(screen==SC_HELP&&help_back==SC_TITLE)){
     draw_title();
     if(screen==SC_CONFIRM){
       rect(0,0,SCR_W,SCR_H,RGBA(0,0,0,150)); panel(100,100,280,66);
-      text_c(240,112,C_BAD,"Start a new factory?");
-      text_c(240,126,C_TEXT,"Your old save is replaced at the next save.");
-      text_c(240,148,C_ACC,"X  start over        O  keep it");
+      if(confirm_kind==2){
+        text_c(240,112,C_BAD,"Delete this world?");
+        text_c(240,126,C_TEXT,slot_info[del_slot].name);
+        text_c(240,148,C_ACC,"X  delete forever        O  keep it");
+      } else {
+        text_c(240,112,C_BAD,"Start a new factory?");
+        text_c(240,126,C_TEXT,"It uses the next free world slot.");
+        text_c(240,148,C_ACC,"X  start        O  cancel");
+      }
     }
+    if(screen==SC_WORLDS||screen==SC_NEWWORLD||screen==SC_NAME){ rect(0,0,SCR_W,SCR_H,RGBA(8,6,16,190)); ui2_draw(); }
     if(screen==SC_HELP) draw_help();
+  } else if(screen==SC_WSET||screen==SC_ITEMPICK){
+    vgrad(0,0,SCR_W,SCR_H,RGB(26,21,40),RGB(10,8,18));
+    ui2_draw();
   } else if(screen==SC_RESEARCH||screen==SC_BOOK||screen==SC_CALC||screen==SC_STATS||screen==SC_ENV||screen==SC_PLAN){
     vgrad(0,0,SCR_W,SCR_H,RGB(26,21,40),RGB(10,8,18));
     glow(420,250,190,RGBA(255,110,40,46)); glow(40,30,150,RGBA(90,110,255,36));
@@ -1528,11 +1679,12 @@ void app_draw(float dt){
 }
 
 void app_init(const char *path){
-  snprintf(save_path,sizeof(save_path),"%s",path);
+  snprintf(base_path,sizeof(base_path),"%s",path);
   snprintf(cfg_path,sizeof(cfg_path),"%s.cfg",path);
-  load_cfg();
+  last_slot=0; load_cfg();
   last_wall=wall_clock();
-  has_save=save_exists(save_path);
+  refresh_slots();
+  { int s=last_slot; if(!slot_info[s].exists){ int i; for(i=0;i<NSLOTS;i++) if(slot_info[i].exists){ s=i; break; } } use_slot(s); }
   sim_new(); screen=SC_TITLE; title_sel=0; quit_flag=0; prev_btn=0;
   snap_cam();
 }
@@ -1542,7 +1694,36 @@ void app_shutdown(void){ if(playing()) save_game(save_path); }
 void app_save_now(void){ if(playing() && !dragging) save_game(save_path); }
 
 /* used by the screenshot tool */
+/* self-check of the list ordering; returns 0 when fine, else a code */
+int app_test_lists(void){
+  int m,so,i,k,c,tot=0;
+  for(m=0;m<2;m++) for(so=0;so<(m?6:5);so++){
+    bk_mode=m; if(m) bk_sort_m=so; else bk_sort_i=so; bk_rebuild();
+    if(bk_n<10) return 1;
+    for(i=1;i<bk_n;i++) if(bk_less(m,so,bk_ord[i],bk_ord[i-1])) return 2+10*so;
+    for(i=0;i<bk_n;i++) if(m&&!machine_in_book(bk_ord[i])) return 3;
+  }
+  bk_mode=0; bk_sort_i=0; bk_rebuild();
+  for(i=0;i<bk_n;i++) if(bk_ord[i]!=i+1) return 4; /* default = id order */
+  for(c=1;c<RC_COUNT;c++){ res_cat=c; res_sort=0; res_rebuild(); if(!res_n) return 5; tot+=res_n;
+    for(i=0;i<res_n;i++) if(RES_CAT[res_ord[i]]!=c) return 6; }
+  if(tot!=NRESEARCH) return 7;
+  for(so=1;so<4;so++){ res_cat=0; res_sort=so; res_rebuild(); if(res_n!=NRESEARCH) return 8;
+    for(i=1;i<res_n;i++) if(res_less(res_ord[i],res_ord[i-1])) return 9; }
+  (void)k; res_cat=0; res_sort=0; bk_sort_m=0; bk_mode=0; return 0;
+}
 void app_test_book(int mode,int id){ book_open(mode,id,SC_PLAY); }
+void app_test_screen(int k){
+  switch(k){
+    case 0: screen=SC_STATS; break;
+    case 1: worlds_enter(); break;
+    case 2: nw_sel=0; nw_mode=1; snprintf(nw_name,sizeof(nw_name),"Sandbox Lab"); screen=SC_NEWWORLD; break;
+    case 3: screen=SC_NAME; snprintf(name_buf,sizeof(name_buf),"My Factory"); name_len=10; name_sel=0; name_ret=SC_NEWWORLD; break;
+    case 4: wset_enter(); break;
+    case 5: screen=SC_RESEARCH; break;
+    case 6: screen=SC_PLAY; break;
+  }
+}
 void app_test_tool(int t){ screen=SC_PLAY; tool=t; zone_set=0; }
 void screen_test_play(void){ screen=SC_PLAY; tool=0; }
 

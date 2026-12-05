@@ -46,6 +46,8 @@ enum {
   B_RCORE, B_HEATEX, B_MTURBINE, B_CONTROL, B_RUIN,
   /* v3 */
   B_LIQ_BOILER, B_CRUDE_SEP, B_DIESEL_REF, B_FOUNDRY, B_ADV_CRAFT, B_BOTTLER,
+  /* sandbox only (research == SANDBOX_ONLY) */
+  B_SB_POWER, B_SB_SOURCE, B_SB_VOID,
   B_COUNT
 };
 /* kinds are also the build menu tabs; only K_POWER changes behaviour */
@@ -94,6 +96,10 @@ extern const Recipe RECIPES[];
 extern const int NRECIPES;
 extern const ResearchDef RESEARCH[];
 extern const int NRESEARCH;
+#define SANDBOX_ONLY (-2)
+enum { RC_ALL, RC_ENERGY, RC_PRODUCTION, RC_CHEM, RC_UTILITY, RC_COUNT };
+extern const char *RC_NAMES[RC_COUNT];
+extern const unsigned char RES_CAT[];   /* category of each research node */
 extern const GoalDef GOALS[];
 extern const int NGOALS;
 extern const char *KIND_NAMES[K_KINDS];

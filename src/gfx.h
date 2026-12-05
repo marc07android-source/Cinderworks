@@ -9,6 +9,9 @@ void gfx_init(void);
 void gfx_begin(uint32_t clear);
 void gfx_end(void);
 void gfx_flush(void);
+extern int gfx_level;   /* 0 high, 1 medium, 2 low */
+extern int gfx_med;     /* medium: machine art without animation, no glows, smoke or particles */
+void gfx_set_level(int level);
 extern int gfx_low; /* 1 = Low graphics: no glows, shadows or particles, plain machines */
 uint32_t shade(uint32_t c, float f);
 uint32_t mix(uint32_t a, uint32_t b, float t);
